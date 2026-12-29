@@ -1,0 +1,30 @@
+# Local scratchpad (not tracked in git)
+/plans/
+/docs/superpowers/
+
+# Rust / Cargo
+/backend/target/
+**/*.rs.bk
+
+# Node / Expo / React Native
+node_modules/
+/frontend/.expo/
+/frontend/dist/
+/frontend/web-build/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# Environment, uploads & OS
+.env
+.env.local
+.env.*.local
+.DS_Store
+*.log
+/backend/uploads/
