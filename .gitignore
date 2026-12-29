@@ -1,6 +1,8 @@
 # Local scratchpad (not tracked in git)
 /plans/
 /docs/superpowers/
+.worktrees/
+.superpowers/
 
 # Rust / Cargo
 /backend/target/
