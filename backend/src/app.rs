@@ -9,19 +9,27 @@ use loco_rs::{
     config::Config,
     controller::AppRoutes,
     environment::Environment,
-    task::Tasks,
+    task::{Task, TaskInfo, Tasks, Vars},
     Result,
 };
-use sea_orm_migration::{MigrationTrait, MigratorTrait};
+pub use migration::Migrator;
 
-use crate::{common::error::not_found_handler, controllers};
+use crate::{common::error::not_found_handler, controllers, fixtures};
 
-pub struct EmptyMigrator;
+pub struct SeedTask;
 
 #[async_trait]
-impl MigratorTrait for EmptyMigrator {
-    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![]
+impl Task for SeedTask {
+    fn task(&self) -> TaskInfo {
+        TaskInfo {
+            name: "seed".to_string(),
+            detail: "Seed idempotent Lagos drivers and demo rider accounts".to_string(),
+        }
+    }
+
+    async fn run(&self, app_context: &AppContext, _vars: &Vars) -> Result<()> {
+        fixtures::seed::seed_all(&app_context.db).await?;
+        Ok(())
     }
 }
 
@@ -42,7 +50,7 @@ impl Hooks for App {
         environment: &Environment,
         config: Config,
     ) -> Result<BootResult> {
-        create_app::<Self, EmptyMigrator>(mode, environment, config).await
+        create_app::<Self, Migrator>(mode, environment, config).await
     }
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
@@ -59,13 +67,16 @@ impl Hooks for App {
         Ok(())
     }
 
-    fn register_tasks(_tasks: &mut Tasks) {}
+    fn register_tasks(tasks: &mut Tasks) {
+        tasks.register(SeedTask);
+    }
 
     async fn truncate(_ctx: &AppContext) -> Result<()> {
         Ok(())
     }
 
-    async fn seed(_ctx: &AppContext, _base: &Path) -> Result<()> {
+    async fn seed(ctx: &AppContext, _base: &Path) -> Result<()> {
+        fixtures::seed::seed_all(&ctx.db).await?;
         Ok(())
     }
 }

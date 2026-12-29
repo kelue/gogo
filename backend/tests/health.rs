@@ -15,7 +15,7 @@ async fn boot_test_app() -> loco_rs::Result<BootResult> {
     let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
     let config = Config::from_folder(&Environment::Test, &config_dir)
         .expect("failed to load backend/config/test.yaml");
-    loco_rs::boot::create_app::<App, gogo_backend::app::EmptyMigrator>(
+    loco_rs::boot::create_app::<App, gogo_backend::app::Migrator>(
         loco_rs::boot::StartMode::ServerOnly,
         &Environment::Test,
         config,
