@@ -1,0 +1,29 @@
+logger:
+  enable: true
+  pretty_backtrace: false
+  level: info
+  format: json
+
+server:
+  binding: 0.0.0.0
+  port: <%= get_env(name="PORT", default="5150") %>
+  host: <%= get_env(name="APP_HOST", default="https://api.gogo.ng") %>
+
+database:
+  uri: <%= get_env(name="DATABASE_URL") %>
+  enable_logging: false
+  connect_timeout: 5000
+  idle_timeout: 5000
+  min_connections: 2
+  max_connections: 20
+  auto_migrate: false
+  dangerously_truncate: false
+  dangerously_recreate: false
+
+auth:
+  jwt:
+    secret: <%= get_env(name="JWT_SECRET") %>
+    expiration: 604800
+
+workers:
+  mode: BackgroundAsync

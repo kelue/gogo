@@ -1,0 +1,28 @@
+logger:
+  enable: false
+  level: error
+  format: compact
+
+server:
+  binding: 127.0.0.1
+  port: 5150
+  host: http://127.0.0.1
+
+database:
+  uri: <%= get_env(name="TEST_DATABASE_URL", default="postgres://gogo:gogo@localhost:5432/gogo_test") %>
+  enable_logging: false
+  connect_timeout: 5000
+  idle_timeout: 5000
+  min_connections: 1
+  max_connections: 5
+  auto_migrate: false
+  dangerously_truncate: false
+  dangerously_recreate: false
+
+auth:
+  jwt:
+    secret: test-only-jwt-secret-not-for-production-32bytes
+    expiration: 604800
+
+workers:
+  mode: ForegroundBlocking

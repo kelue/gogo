@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: gogo_dev
+      POSTGRES_USER: gogo
+      POSTGRES_PASSWORD: gogo
+    ports:
+      - "5432:5432"
+    volumes:
+      - gogo_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gogo -d gogo_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "5150:5150"
+    environment:
+      LOCO_ENV: development
+      DATABASE_URL: postgres://gogo:gogo@postgres:5432/gogo_dev
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-production-32bytes}
+      ENABLE_DEV_OTP: ${ENABLE_DEV_OTP:-true}
+      DEV_OTP_CODE: ${DEV_OTP_CODE:-1234}
+      ENABLE_SIMULATOR: ${ENABLE_SIMULATOR:-true}
+      SIMULATOR_AUTO_ADVANCE_SECS: ${SIMULATOR_AUTO_ADVANCE_SECS:-8}
+
+volumes:
+  gogo_pgdata:
