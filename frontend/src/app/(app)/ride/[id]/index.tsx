@@ -402,6 +402,11 @@ export default function ActiveRideScreen() {
       void queryClient.invalidateQueries({ queryKey: ['shares'] });
       toast.show('Co-rider accepted! 25% discount applied.', 'success');
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 409) {
+        setSelectedShare(null);
+        void queryClient.invalidateQueries({ queryKey: ['shares'] });
+        void refetch();
+      }
       toast.show(
         err instanceof ApiClientError
           ? err.message

@@ -164,12 +164,12 @@ function SlideIllustration({
         />
         <Image
           source={DELIVERY_IMG}
-          resizeMode="contain"
+          resizeMode="cover"
           style={{
             position: 'absolute',
-            left: -4 * s,
+            left: -18 * s,
             top: (170 - topOffset) * s,
-            width: 235 * s,
+            width: 245 * s,
             height: 290 * s,
           }}
         />
