@@ -17,7 +17,7 @@ use axum::{
 use gogo_backend::{
     app::App,
     common::{
-        auth::normalize_phone,
+        auth::{hash_otp_code, normalize_phone},
         error::ApiError,
         idempotency::{IdempotencyService, extract_idempotency_key},
     },
@@ -627,4 +627,63 @@ async fn idempotency_serializes_concurrent_duplicates() {
     }
 
     cleanup_idempotency(&db, user_id, &key).await;
+}
+
+#[tokio::test]
+async fn dev_otp_disabled_does_not_log_and_rejects_dev_code() {
+    let boot = boot_test_app_with_dev_otp(false, "1234").await;
+    let app = boot.router.expect("router should be built in ServerOnly mode");
+    let db = boot.app_context.db.clone();
+    let (_, e164_phone) = unique_nigerian_local_and_e164();
+
+    let ((req_status, _), logged_code) =
+        request_otp_capturing_code(app.clone(), "phone", &e164_phone, &e164_phone).await;
+    assert_eq!(req_status, StatusCode::OK);
+    assert!(
+        logged_code.is_none(),
+        "expected no 'generated dev OTP' log when ENABLE_DEV_OTP=false"
+    );
+
+    let otp_id: Uuid = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id FROM otp_codes WHERE identifier = $1 ORDER BY created_at DESC LIMIT 1",
+            [e164_phone.clone().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+
+    // Set a known salted hash so the test deterministically verifies DEV_OTP_CODE is ignored.
+    let real_hash = hash_otp_code(otp_id, "9999");
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE otp_codes SET code_hash = $1 WHERE id = $2",
+        [real_hash.into(), otp_id.into()],
+    ))
+    .await
+    .unwrap();
+
+    let (dev_status, dev_json) = post_json(
+        app.clone(),
+        "/api/v1/auth/otp/verify",
+        json!({ "channel": "phone", "identifier": e164_phone, "code": "1234" }),
+    )
+    .await;
+    assert_eq!(dev_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(dev_json["error"]["code"], "OTP_INVALID");
+
+    let (real_status, real_json) = post_json(
+        app,
+        "/api/v1/auth/otp/verify",
+        json!({ "channel": "phone", "identifier": e164_phone, "code": "9999" }),
+    )
+    .await;
+    assert_eq!(real_status, StatusCode::OK);
+    assert_eq!(real_json["is_new_user"], true);
+    assert_eq!(real_json["user"]["phone"], e164_phone);
+
+    cleanup_identifier(&db, &e164_phone).await;
 }
