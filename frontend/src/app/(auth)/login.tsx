@@ -13,11 +13,14 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { NigeriaFlagIcon } from '../../../assets/figma';
+import { CountryPickerSheet } from '../../components/CountryPickerSheet';
 import { Button } from '../../components/ui';
 import { ApiClientError, apiFetch } from '../../lib/apiClient';
 import {
-  formatNigerianNationalPhone,
-  toE164Nigeria,
+  DEFAULT_COUNTRY,
+  formatNationalPhone,
+  toE164,
+  type CountryOption,
 } from '../../lib/phone';
 import type { OtpRequestPayload, OtpRequestResponse } from '../../lib/types';
 import { tokens } from '../../theme/tokens';
@@ -38,13 +41,24 @@ function ChevronDown() {
 
 export default function LoginScreen() {
   const router = useRouter();
+  const [selectedCountry, setSelectedCountry] =
+    useState<CountryOption>(DEFAULT_COUNTRY);
+  const [countryPickerVisible, setCountryPickerVisible] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
   const [isFocused, setIsFocused] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const handleSelectCountry = (nextCountry: CountryOption) => {
+    setSelectedCountry(nextCountry);
+    setPhoneInput((prev) => formatNationalPhone(prev, nextCountry));
+    if (errorMessage) {
+      setErrorMessage(null);
+    }
+  };
+
   const handlePhoneChange = (text: string) => {
-    setPhoneInput(formatNigerianNationalPhone(text));
+    setPhoneInput(formatNationalPhone(text, selectedCountry));
     if (errorMessage) {
       setErrorMessage(null);
     }
@@ -54,9 +68,9 @@ export default function LoginScreen() {
     if (submitting) {
       return;
     }
-    const e164 = toE164Nigeria(phoneInput);
+    const e164 = toE164(phoneInput, selectedCountry);
     if (!e164) {
-      setErrorMessage('Enter a valid 10-digit Nigerian phone number.');
+      setErrorMessage(`Enter a valid ${selectedCountry.name} phone number.`);
       return;
     }
 
@@ -115,21 +129,39 @@ export default function LoginScreen() {
                   errorMessage ? styles.phoneRowError : null,
                 ]}
               >
-                <View style={styles.countryChip}>
-                  <NigeriaFlagIcon width={20} height={14} />
-                  <Text style={styles.countryCode}>+234</Text>
+                <Pressable
+                  testID="country-picker-button"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Country code ${selectedCountry.name} ${selectedCountry.dialCode}`}
+                  onPress={() => setCountryPickerVisible(true)}
+                  disabled={submitting}
+                  style={({ pressed }) => [
+                    styles.countryChip,
+                    pressed && styles.countryChipPressed,
+                  ]}
+                >
+                  {selectedCountry.iso === 'NG' ? (
+                    <NigeriaFlagIcon width={20} height={14} />
+                  ) : (
+                    <Text style={styles.countryFlag}>
+                      {selectedCountry.flag}
+                    </Text>
+                  )}
+                  <Text style={styles.countryCode}>
+                    {selectedCountry.dialCode}
+                  </Text>
                   <ChevronDown />
-                </View>
+                </Pressable>
 
                 <TextInput
                   testID="phone-input"
-                  accessibilityLabel="Nigerian phone number"
+                  accessibilityLabel={`${selectedCountry.name} phone number`}
                   value={phoneInput}
                   onChangeText={handlePhoneChange}
                   onFocus={() => setIsFocused(true)}
                   onBlur={() => setIsFocused(false)}
                   onSubmitEditing={handleProceed}
-                  placeholder="811-391-8452"
+                  placeholder={selectedCountry.placeholder}
                   placeholderTextColor="#A0A0A0"
                   keyboardType="phone-pad"
                   textContentType="telephoneNumber"
@@ -176,6 +208,13 @@ export default function LoginScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <CountryPickerSheet
+        visible={countryPickerVisible}
+        selectedCountry={selectedCountry}
+        onSelect={handleSelectCountry}
+        onClose={() => setCountryPickerVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -243,9 +282,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 42,
   },
+  countryChipPressed: {
+    opacity: 0.78,
+  },
+  countryFlag: {
+    fontSize: 16,
+    lineHeight: 20,
+  },
   countryCode: {
     fontFamily: tokens.fonts.medium,
     fontSize: 15,
+    lineHeight: 19,
     color: tokens.colors.white,
   },
   input: {

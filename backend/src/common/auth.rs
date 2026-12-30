@@ -153,38 +153,47 @@ pub fn normalize_phone(raw: &str) -> Result<String, ApiError> {
             _ => {
                 return Err(ApiError::bad_request(
                     "INVALID_PHONE",
-                    "Enter a valid Nigerian phone number",
+                    "Enter a valid phone number",
                 ));
             }
         }
     }
 
-    let national = if let Some(rest) = cleaned.strip_prefix("+234") {
-        rest
-    } else if let Some(rest) = cleaned.strip_prefix("00234") {
-        rest
-    } else if cleaned.len() == 13 && cleaned.starts_with("234") {
-        &cleaned[3..]
+    let digits = if let Some(rest) = cleaned.strip_prefix('+') {
+        rest.to_string()
+    } else if let Some(rest) = cleaned.strip_prefix("00") {
+        rest.to_string()
     } else if cleaned.len() == 11 && cleaned.starts_with('0') {
-        &cleaned[1..]
+        format!("234{}", &cleaned[1..])
+    } else if cleaned.len() == 13 && cleaned.starts_with("234") {
+        cleaned
     } else {
         return Err(ApiError::bad_request(
             "INVALID_PHONE",
-            "Enter a valid Nigerian phone number",
+            "Enter a valid phone number with country code",
         ));
     };
 
-    if national.len() != 10
-        || national.starts_with('0')
-        || !national.bytes().all(|b| b.is_ascii_digit())
+    if !(8..=15).contains(&digits.len())
+        || digits.starts_with('0')
+        || !digits.bytes().all(|b| b.is_ascii_digit())
     {
         return Err(ApiError::bad_request(
             "INVALID_PHONE",
-            "Enter a valid Nigerian phone number",
+            "Enter a valid phone number",
         ));
     }
 
-    Ok(format!("+234{national}"))
+    if let Some(national) = digits.strip_prefix("234") {
+        if national.len() != 10 || national.starts_with('0') {
+            return Err(ApiError::bad_request(
+                "INVALID_PHONE",
+                "Enter a valid Nigerian phone number",
+            ));
+        }
+    }
+
+    Ok(format!("+{digits}"))
 }
 
 pub fn normalize_email(raw: &str) -> Result<String, ApiError> {
@@ -243,4 +252,58 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_phone;
+
+    #[test]
+    fn normalize_phone_accepts_nigerian_formats() {
+        assert_eq!(normalize_phone("08012345678").unwrap(), "+2348012345678");
+        assert_eq!(normalize_phone("+2348012345678").unwrap(), "+2348012345678");
+        assert_eq!(normalize_phone("002348012345678").unwrap(), "+2348012345678");
+        assert_eq!(normalize_phone("2348012345678").unwrap(), "+2348012345678");
+        assert_eq!(
+            normalize_phone("+234 801 234-5678").unwrap(),
+            "+2348012345678"
+        );
+    }
+
+    #[test]
+    fn normalize_phone_accepts_international_e164() {
+        assert_eq!(
+            normalize_phone("+44 7700 900123").unwrap(),
+            "+447700900123"
+        );
+        assert_eq!(
+            normalize_phone("+1 (415) 555-2671").unwrap(),
+            "+14155552671"
+        );
+        assert_eq!(
+            normalize_phone("+233 24 123 4567").unwrap(),
+            "+233241234567"
+        );
+        assert_eq!(
+            normalize_phone("+254 712 345 678").unwrap(),
+            "+254712345678"
+        );
+        assert_eq!(
+            normalize_phone("00447700900123").unwrap(),
+            "+447700900123"
+        );
+    }
+
+    #[test]
+    fn normalize_phone_rejects_invalid_inputs() {
+        assert!(normalize_phone("").is_err());
+        assert!(normalize_phone("   ").is_err());
+        assert!(normalize_phone("12345").is_err());
+        assert!(normalize_phone("+0123456789").is_err());
+        assert!(normalize_phone("+1234567").is_err());
+        assert!(normalize_phone("+1234567890123456").is_err());
+        assert!(normalize_phone("+44abc1234567").is_err());
+        assert!(normalize_phone("+23480123").is_err());
+        assert!(normalize_phone("+23408012345678").is_err());
+    }
 }

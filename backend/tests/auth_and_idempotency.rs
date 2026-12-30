@@ -242,6 +242,42 @@ async fn request_otp_capturing_code(
 }
 
 #[tokio::test]
+async fn international_phone_otp_signup_and_get_me() {
+    let boot = boot_test_app_with_dev_otp(true, "1234").await;
+    let app = boot.router.expect("router should be built in ServerOnly mode");
+    let db = boot.app_context.db.clone();
+
+    let bytes = Uuid::new_v4().into_bytes();
+    let suffix = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) % 1_000_000;
+    let e164_phone = format!("+447700{suffix:06}");
+
+    let ((req_status, req_json), logged_code) =
+        request_otp_capturing_code(app.clone(), "phone", &e164_phone, &e164_phone).await;
+    assert_eq!(req_status, StatusCode::OK);
+    assert_eq!(req_json["message"], "OTP sent.");
+
+    let code = logged_code.expect("expected generated dev OTP to be logged via tracing");
+    let (verify_status, verify_json) = post_json(
+        app.clone(),
+        "/api/v1/auth/otp/verify",
+        json!({ "channel": "phone", "identifier": e164_phone, "code": code }),
+    )
+    .await;
+    assert_eq!(verify_status, StatusCode::OK);
+    assert_eq!(verify_json["user"]["phone"], e164_phone);
+    let token = verify_json["token"]
+        .as_str()
+        .expect("token should be a string")
+        .to_string();
+
+    let (me_status, me_json) = get_with_bearer(app, "/api/v1/me", Some(&token)).await;
+    assert_eq!(me_status, StatusCode::OK);
+    assert_eq!(me_json["phone"], e164_phone);
+
+    cleanup_identifier(&db, &e164_phone).await;
+}
+
+#[tokio::test]
 async fn phone_otp_signup_and_get_me() {
     let boot = boot_test_app_with_dev_otp(true, "1234").await;
     let app = boot.router.expect("router should be built in ServerOnly mode");
