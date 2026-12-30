@@ -46,9 +46,47 @@ describe('interpolateDriverPosition', () => {
     expect(pos).not.toEqual(PICKUP);
     expect(pos).not.toEqual(DESTINATION);
   });
+
+  it('snaps on_trip driver position onto provided road polyline midpoint', () => {
+    const roadRoute = [
+      { lat: 6.4281, lng: 3.4219 },
+      { lat: 6.4281, lng: 3.5219 },
+      { lat: 6.5281, lng: 3.5219 },
+    ];
+    const pos = interpolateDriverPosition(
+      roadRoute[0],
+      roadRoute[2],
+      'on_trip',
+      roadRoute,
+    );
+    expect(pos.lat).toBeCloseTo(6.4281, 6);
+    expect(pos.lng).toBeCloseTo(3.5219, 6);
+  });
 });
 
 describe('buildLeafletHtml', () => {
+  it('embeds custom road route coordinates and window.__gogoSetRoute', () => {
+    const roadRoute = [
+      PICKUP,
+      { lat: 6.44, lng: 3.45 },
+      { lat: 6.455, lng: 3.52 },
+      DESTINATION,
+    ];
+    const html = buildLeafletHtml({
+      pickup: PICKUP,
+      destination: DESTINATION,
+      routeCoords: roadRoute,
+      status: 'on_trip',
+    });
+
+    expect(html).toContain('window.__gogoSetRoute');
+    expect(html).toContain('6.44');
+    expect(html).toContain('3.45');
+    expect(html).toContain('6.455');
+    expect(html).toContain('3.52');
+    expect(html).toContain('L.polyline');
+  });
+
   it('includes pickup and destination markers plus route coordinates', () => {
     const driver = { lat: 6.449, lng: 3.5035 };
     const html = buildLeafletHtml({

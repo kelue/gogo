@@ -14,6 +14,11 @@ import Svg, {
   Rect,
 } from 'react-native-svg';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import {
+  fetchDrivingRoute,
+  getCachedDrivingRoute,
+  getPointAlongRoute,
+} from '../lib/routing';
 import type { Coords, RideStatus } from '../lib/types';
 import { tokens } from '../theme/tokens';
 
@@ -23,6 +28,7 @@ export interface BuildLeafletHtmlParams {
   pickup: Coords;
   destination?: Coords;
   driverLocation?: Coords;
+  routeCoords?: Coords[];
   status?: RideStatus;
 }
 
@@ -47,12 +53,14 @@ function serializeForScript(value: unknown): string {
 
 /**
  * Computes a deterministic driver coordinate for a ride stage when live GPS
- * telemetry is unavailable.
+ * telemetry is unavailable. When `routeCoords` is provided with at least two
+ * points, `on_trip` snaps onto the real road midpoint instead of a straight line.
  */
 export function interpolateDriverPosition(
   pickup: Coords,
   destination: Coords | undefined,
   status: RideStatus | undefined,
+  routeCoords?: readonly Coords[],
 ): Coords {
   switch (status) {
     case 'arrived':
@@ -62,6 +70,9 @@ export function interpolateDriverPosition(
         ? { lat: destination.lat, lng: destination.lng }
         : { lat: pickup.lat, lng: pickup.lng };
     case 'on_trip': {
+      if (routeCoords && routeCoords.length >= 2) {
+        return getPointAlongRoute(routeCoords, 0.5);
+      }
       const target = destination ?? pickup;
       return {
         lat: (pickup.lat + target.lat) / 2,
@@ -88,6 +99,7 @@ export function buildLeafletHtml({
   pickup,
   destination,
   driverLocation,
+  routeCoords,
   status,
 }: BuildLeafletHtmlParams): string {
   const pickupJson = serializeForScript([pickup.lat, pickup.lng]);
@@ -98,10 +110,20 @@ export function buildLeafletHtml({
     ? serializeForScript([driverLocation.lat, driverLocation.lng])
     : 'null';
   const statusJson = serializeForScript(status ?? null);
+  const initialRouteJson =
+    destination && routeCoords && routeCoords.length >= 2
+      ? serializeForScript(routeCoords.map((c) => [c.lat, c.lng]))
+      : destination
+        ? serializeForScript([
+            [pickup.lat, pickup.lng],
+            [destination.lat, destination.lng],
+          ])
+        : '[]';
 
   const destinationScript = destination
     ? `
       var destinationLatLng = ${destinationJson};
+      var initialRouteLatLngs = ${initialRouteJson};
       var destinationIcon = L.divIcon({
         className: 'gogo-marker gogo-marker-destination',
         html: '<div data-marker="destination" class="marker-destination"></div>',
@@ -109,16 +131,26 @@ export function buildLeafletHtml({
         iconAnchor: [9, 9]
       });
       var destinationMarker = L.marker(destinationLatLng, { icon: destinationIcon }).addTo(map);
-      routePoints.push(destinationLatLng);
-      L.polyline([pickupLatLng, destinationLatLng], {
+      routePoints = initialRouteLatLngs.slice();
+      var routePolyline = L.polyline(initialRouteLatLngs, {
         color: '#000000',
-        weight: 2.5,
+        weight: 3,
         opacity: 0.95,
         lineCap: 'round',
         lineJoin: 'round'
       }).addTo(map);
+      window.__gogoSetRoute = function (latLngs) {
+        if (!Array.isArray(latLngs) || latLngs.length < 2) {
+          return;
+        }
+        routePoints = latLngs.slice();
+        routePolyline.setLatLngs(latLngs);
+        fitCurrentBounds();
+      };
     `
-    : '';
+    : `
+      window.__gogoSetRoute = function () {};
+    `;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -325,6 +357,7 @@ function resolveDisplayedDriver(
   destination: Coords | undefined,
   driverLocation: Coords | undefined,
   status: RideStatus | undefined,
+  routeCoords?: readonly Coords[],
 ): Coords | undefined {
   if (driverLocation) {
     return driverLocation;
@@ -335,7 +368,7 @@ function resolveDisplayedDriver(
     status === 'on_trip' ||
     status === 'finished'
   ) {
-    return interpolateDriverPosition(pickup, destination, status);
+    return interpolateDriverPosition(pickup, destination, status, routeCoords);
   }
   return undefined;
 }
@@ -379,6 +412,7 @@ function OfflineSvgMap({
   pickup,
   destination,
   driverLocation,
+  routeCoords,
   hideLegend = false,
   width,
   height,
@@ -386,6 +420,7 @@ function OfflineSvgMap({
   pickup: Coords;
   destination?: Coords;
   driverLocation?: Coords;
+  routeCoords?: readonly Coords[];
   hideLegend?: boolean;
   width: number;
   height: number;
@@ -393,15 +428,29 @@ function OfflineSvgMap({
   const allCoords: Coords[] = [pickup];
   const destIndex = destination ? allCoords.push(destination) - 1 : -1;
   const driverIndex = driverLocation ? allCoords.push(driverLocation) - 1 : -1;
+  const hasRoadRoute = Boolean(
+    destination && routeCoords && routeCoords.length >= 2,
+  );
+  const routeStartIndex = allCoords.length;
+  if (hasRoadRoute && routeCoords) {
+    for (const pt of routeCoords) {
+      allCoords.push(pt);
+    }
+  }
 
   const projected = projectPoints(allCoords, width, height);
   const pickupPt = projected[0];
   const destPt = destIndex >= 0 ? projected[destIndex] : null;
   const driverPt = driverIndex >= 0 ? projected[driverIndex] : null;
 
-  const routePath = destPt
-    ? `M ${pickupPt.x} ${pickupPt.y} L ${destPt.x} ${destPt.y}`
-    : null;
+  const routePath = hasRoadRoute
+    ? projected
+        .slice(routeStartIndex)
+        .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`)
+        .join(' ')
+    : destPt
+      ? `M ${pickupPt.x} ${pickupPt.y} L ${destPt.x} ${destPt.y}`
+      : null;
 
   const gridCols = [0.2, 0.4, 0.6, 0.8];
   const gridRows = [0.22, 0.44, 0.66, 0.86];
@@ -569,6 +618,12 @@ export function RideMap({
     height: DEFAULT_MAP_HEIGHT,
   });
 
+  const [routeCoords, setRouteCoords] = useState<Coords[] | undefined>(() =>
+    destination
+      ? getCachedDrivingRoute(pickup, destination)?.coords
+      : undefined,
+  );
+
   useEffect(() => {
     if (testForceOffline) {
       setIsOffline(true);
@@ -577,8 +632,49 @@ export function RideMap({
     }
   }, [testForceOffline]);
 
+  // Build HTML per route key so 2s status polls do not reload the WebView.
+  const routeKey = `${pickup.lat},${pickup.lng}|${destination?.lat ?? ''},${destination?.lng ?? ''}`;
+
+  useEffect(() => {
+    if (!destination || testForceOffline) {
+      setRouteCoords(undefined);
+      return;
+    }
+
+    const cached = getCachedDrivingRoute(pickup, destination);
+    if (cached) {
+      setRouteCoords(cached.coords);
+      return;
+    }
+
+    setRouteCoords(undefined);
+    const controller = new AbortController();
+    let cancelled = false;
+
+    void fetchDrivingRoute(pickup, destination, {
+      signal: controller.signal,
+    }).then((result) => {
+      if (!cancelled && result && result.coords.length >= 2) {
+        setRouteCoords(result.coords);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeKey, testForceOffline]);
+
   const resolvedDriver = useMemo(
-    () => resolveDisplayedDriver(pickup, destination, driverLocation, status),
+    () =>
+      resolveDisplayedDriver(
+        pickup,
+        destination,
+        driverLocation,
+        status,
+        routeCoords,
+      ),
     [
       pickup.lat,
       pickup.lng,
@@ -587,12 +683,14 @@ export function RideMap({
       driverLocation?.lat,
       driverLocation?.lng,
       status,
+      routeCoords,
     ],
   );
 
-  // Build HTML per route key so 2s status polls do not reload the WebView.
-  const routeKey = `${pickup.lat},${pickup.lng}|${destination?.lat ?? ''},${destination?.lng ?? ''}`;
   const html = useMemo(() => {
+    const cachedCoords = destination
+      ? getCachedDrivingRoute(pickup, destination)?.coords
+      : undefined;
     return buildLeafletHtml({
       pickup: { lat: pickup.lat, lng: pickup.lng },
       destination:
@@ -600,6 +698,7 @@ export function RideMap({
           ? { lat: destination.lat, lng: destination.lng }
           : undefined,
       driverLocation: resolvedDriver,
+      routeCoords: cachedCoords,
       status,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -608,6 +707,22 @@ export function RideMap({
   useEffect(() => {
     setWebViewLoaded(false);
   }, [routeKey]);
+
+  const syncRoutePolyline = useCallback(() => {
+    if (
+      !webViewRef.current ||
+      isOffline ||
+      testForceOffline ||
+      !routeCoords ||
+      routeCoords.length < 2
+    ) {
+      return;
+    }
+    const payload = serializeForScript(routeCoords.map((c) => [c.lat, c.lng]));
+    webViewRef.current.injectJavaScript(
+      `window.__gogoSetRoute && window.__gogoSetRoute(${payload}); true;`,
+    );
+  }, [isOffline, routeCoords, testForceOffline]);
 
   const syncDriverMarker = useCallback(() => {
     if (!webViewRef.current || isOffline || testForceOffline) {
@@ -620,6 +735,12 @@ export function RideMap({
       `window.__gogoSetDriver && window.__gogoSetDriver(${payload}); true;`,
     );
   }, [isOffline, resolvedDriver, testForceOffline]);
+
+  useEffect(() => {
+    if (webViewLoaded) {
+      syncRoutePolyline();
+    }
+  }, [syncRoutePolyline, webViewLoaded]);
 
   useEffect(() => {
     if (webViewLoaded) {
@@ -659,6 +780,7 @@ export function RideMap({
           pickup={pickup}
           destination={destination}
           driverLocation={resolvedDriver}
+          routeCoords={routeCoords}
           hideLegend={hideLegend}
           width={layout.width}
           height={layout.height}
@@ -678,6 +800,7 @@ export function RideMap({
           onMessage={handleMessage}
           onLoadEnd={() => {
             setWebViewLoaded(true);
+            syncRoutePolyline();
             syncDriverMarker();
           }}
           onError={() => setIsOffline(true)}

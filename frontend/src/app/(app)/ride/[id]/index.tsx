@@ -19,10 +19,7 @@ import Svg, { Path } from 'react-native-svg';
 import { CancelRideModal } from '../../../../components/CancelRideModal';
 import { IncomingShareBanner } from '../../../../components/IncomingShareBanner';
 import { PaymentMethodSheet } from '../../../../components/PaymentMethodSheet';
-import {
-  RideMap,
-  interpolateDriverPosition,
-} from '../../../../components/RideMap';
+import { RideMap } from '../../../../components/RideMap';
 import { RideOptionsSheet } from '../../../../components/RideOptionsSheet';
 import { ShareInviteModal } from '../../../../components/ShareInviteModal';
 import { ShareRequestCard } from '../../../../components/ShareRequestCard';
@@ -103,19 +100,7 @@ function FigmaStarIcon({ filled }: { filled: boolean }) {
   );
 }
 
-function resolveMapDriverLocation(
-  ride: RideDto,
-  pickup: Coords,
-  destination: Coords,
-): Coords | undefined {
-  if (
-    ride.status === 'searching' ||
-    ride.status === 'scheduled' ||
-    ride.status === 'cancelled'
-  ) {
-    return undefined;
-  }
-
+function resolveMapDriverLocation(ride: RideDto): Coords | undefined {
   if (
     ride.status === 'driver_on_the_way' &&
     ride.driver?.current_lat != null &&
@@ -127,7 +112,7 @@ function resolveMapDriverLocation(
     };
   }
 
-  return interpolateDriverPosition(pickup, destination, ride.status);
+  return undefined;
 }
 
 function DriverRow({
@@ -352,11 +337,11 @@ export default function ActiveRideScreen() {
     [ride?.destination_lat, ride?.destination_lng],
   );
   const driverLocation = useMemo<Coords | undefined>(() => {
-    if (!ride || !pickup || !destination) {
+    if (!ride) {
       return undefined;
     }
-    return resolveMapDriverLocation(ride, pickup, destination);
-  }, [ride, pickup, destination]);
+    return resolveMapDriverLocation(ride);
+  }, [ride]);
 
   const handleGoHome = () => {
     router.replace('/(app)' as never);
