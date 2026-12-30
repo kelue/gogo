@@ -1,7 +1,10 @@
 use axum::{
     Json,
     body::Bytes,
-    extract::{Path, Query, State, rejection::QueryRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -11,7 +14,7 @@ use loco_rs::{app::AppContext, controller::Routes};
 use sea_orm::{
     ConnectionTrait, DbBackend, Statement, TransactionTrait,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -47,6 +50,54 @@ pub struct CreateRidePayload {
 #[derive(Debug, Default, Deserialize)]
 pub struct ListRidesQuery {
     pub scope: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentMethod {
+    Cash,
+    BankTransfer,
+    Ussd,
+    Card,
+}
+
+impl PaymentMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cash => "cash",
+            Self::BankTransfer => "bank_transfer",
+            Self::Ussd => "ussd",
+            Self::Card => "card",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RateRidePayload {
+    pub rating: i64,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PayRidePayload {
+    pub method: PaymentMethod,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PaymentDto {
+    pub id: Uuid,
+    pub ride_id: Uuid,
+    pub payer_user_id: Uuid,
+    pub amount_kobo: i64,
+    pub method: String,
+    pub status: String,
+    pub reference: String,
+    pub created_at: DateTime<Utc>,
+}
+
+fn generate_payment_reference(payment_id: Uuid) -> String {
+    let hex = payment_id.simple().to_string();
+    format!("GOGO-{}", hex[..12].to_ascii_uppercase())
 }
 
 fn parse_ride_id(raw: &str) -> Result<Uuid, ApiError> {
@@ -373,9 +424,232 @@ pub async fn cancel_ride(
     Ok((StatusCode::OK, Json(dto)))
 }
 
+pub async fn rate_ride(
+    State(ctx): State<AppContext>,
+    auth: AuthenticatedUser,
+    Path(raw_id): Path<String>,
+    payload: Result<Json<RateRidePayload>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let ride_id = parse_ride_id(&raw_id)?;
+    let Json(payload) =
+        payload.map_err(|err| ApiError::bad_request("INVALID_REQUEST", err.body_text()))?;
+
+    if !(1..=5).contains(&payload.rating) {
+        return Err(ApiError::unprocessable_entity(
+            "INVALID_RATING",
+            "Rating must be between 1 and 5.",
+        ));
+    }
+    let rating = payload.rating as i16;
+    let comment = payload
+        .comment
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let txn = ctx.db.begin().await.map_err(|err| {
+        tracing::error!(error = %err, %ride_id, "failed to begin rate_ride transaction");
+        ApiError::internal("DB_ERROR", "Failed to start database transaction")
+    })?;
+
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT status FROM rides WHERE id = $1 AND rider_id = $2 FOR UPDATE",
+            [ride_id.into(), auth.user_id.into()],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, %ride_id, "failed to lock ride for rating");
+            ApiError::internal("DB_ERROR", "Failed to rate ride")
+        })?
+        .ok_or_else(|| ApiError::not_found("RIDE_NOT_FOUND", "Ride not found"))?;
+
+    let status_raw: String = row.try_get_by_index(0).map_err(|err| {
+        tracing::error!(error = %err, "failed to decode ride status");
+        ApiError::internal("DB_ERROR", "Failed to rate ride")
+    })?;
+    let current = RideStatus::parse_db(&status_raw)?;
+
+    if current != RideStatus::Finished {
+        return Err(ApiError::conflict(
+            "INVALID_STATE_TRANSITION",
+            format!("Only finished rides can be rated (current status: {current})."),
+        ));
+    }
+
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE rides
+         SET rating = $1,
+             rating_comment = $2,
+             updated_at = NOW()
+         WHERE id = $3",
+        [rating.into(), comment.into(), ride_id.into()],
+    ))
+    .await
+    .map_err(|err| {
+        tracing::error!(error = %err, %ride_id, "failed to save ride rating");
+        ApiError::internal("DB_ERROR", "Failed to rate ride")
+    })?;
+
+    let dto = load_ride_dto(&txn, ride_id).await?;
+    txn.commit().await.map_err(|err| {
+        tracing::error!(error = %err, %ride_id, "failed to commit rate_ride transaction");
+        ApiError::internal("DB_ERROR", "Failed to rate ride")
+    })?;
+
+    Ok((StatusCode::OK, Json(dto)))
+}
+
+pub async fn pay_ride(
+    State(ctx): State<AppContext>,
+    auth: AuthenticatedUser,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+    raw_body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    let ride_id = parse_ride_id(&raw_id)?;
+    let idempotency_key = extract_idempotency_key(&headers)?;
+    let payload: PayRidePayload = serde_json::from_slice(&raw_body)
+        .map_err(|err| ApiError::bad_request("INVALID_REQUEST", err.to_string()))?;
+
+    let payer_user_id = auth.user_id;
+    let method = payload.method;
+    let endpoint = format!("POST /api/v1/rides/{ride_id}/pay");
+
+    let (status, body) = IdempotencyService::execute(
+        &ctx.db,
+        &idempotency_key,
+        payer_user_id,
+        &endpoint,
+        &raw_body,
+        |txn| {
+            Box::pin(async move {
+                let row = txn
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT status, payment_status, final_fare_kobo
+                         FROM rides
+                         WHERE id = $1 AND rider_id = $2
+                         FOR UPDATE",
+                        [ride_id.into(), payer_user_id.into()],
+                    ))
+                    .await
+                    .map_err(|err| {
+                        tracing::error!(error = %err, %ride_id, "failed to lock ride for payment");
+                        ApiError::internal("DB_ERROR", "Failed to process payment")
+                    })?
+                    .ok_or_else(|| ApiError::not_found("RIDE_NOT_FOUND", "Ride not found"))?;
+
+                let map_err = |err: sea_orm::DbErr| {
+                    tracing::error!(error = %err, "failed to decode locked ride row for payment");
+                    ApiError::internal("DB_ERROR", "Failed to process payment")
+                };
+                let status_raw: String = row.try_get_by_index(0).map_err(map_err)?;
+                let payment_status: String = row.try_get_by_index(1).map_err(map_err)?;
+                let final_fare_kobo: i64 = row.try_get_by_index(2).map_err(map_err)?;
+                let current = RideStatus::parse_db(&status_raw)?;
+
+                if current != RideStatus::Finished {
+                    return Err(ApiError::conflict(
+                        "INVALID_STATE_TRANSITION",
+                        format!("A {current} ride cannot be paid."),
+                    ));
+                }
+
+                if payment_status == "paid" {
+                    return Err(ApiError::conflict(
+                        "ALREADY_PAID",
+                        "This ride has already been paid.",
+                    ));
+                }
+
+                let payment_id = Uuid::new_v4();
+                let reference = generate_payment_reference(payment_id);
+
+                let payment_row = txn
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "INSERT INTO payments (
+                            id,
+                            ride_id,
+                            payer_user_id,
+                            amount_kobo,
+                            method,
+                            status,
+                            reference
+                        ) VALUES ($1, $2, $3, $4, $5, 'succeeded', $6)
+                        RETURNING id, ride_id, payer_user_id, amount_kobo, method, status, reference, created_at",
+                        [
+                            payment_id.into(),
+                            ride_id.into(),
+                            payer_user_id.into(),
+                            final_fare_kobo.into(),
+                            method.as_str().into(),
+                            reference.into(),
+                        ],
+                    ))
+                    .await
+                    .map_err(|err| {
+                        tracing::error!(error = %err, %ride_id, %payer_user_id, "failed to insert payment");
+                        ApiError::internal("DB_ERROR", "Failed to record payment")
+                    })?
+                    .ok_or_else(|| {
+                        ApiError::internal("DB_ERROR", "Failed to load recorded payment")
+                    })?;
+
+                let payment_map_err = |err: sea_orm::DbErr| {
+                    tracing::error!(error = %err, "failed to decode payment row");
+                    ApiError::internal("DB_ERROR", "Failed to record payment")
+                };
+                let payment = PaymentDto {
+                    id: payment_row.try_get_by_index(0).map_err(payment_map_err)?,
+                    ride_id: payment_row.try_get_by_index(1).map_err(payment_map_err)?,
+                    payer_user_id: payment_row.try_get_by_index(2).map_err(payment_map_err)?,
+                    amount_kobo: payment_row.try_get_by_index(3).map_err(payment_map_err)?,
+                    method: payment_row.try_get_by_index(4).map_err(payment_map_err)?,
+                    status: payment_row.try_get_by_index(5).map_err(payment_map_err)?,
+                    reference: payment_row.try_get_by_index(6).map_err(payment_map_err)?,
+                    created_at: payment_row.try_get_by_index(7).map_err(payment_map_err)?,
+                };
+
+                txn.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE rides
+                     SET payment_status = 'paid',
+                         updated_at = NOW()
+                     WHERE id = $1",
+                    [ride_id.into()],
+                ))
+                .await
+                .map_err(|err| {
+                    tracing::error!(error = %err, %ride_id, "failed to mark ride as paid");
+                    ApiError::internal("DB_ERROR", "Failed to update ride payment status")
+                })?;
+
+                let ride = load_ride_dto(txn, ride_id).await?;
+                Ok((
+                    StatusCode::OK,
+                    json!({
+                        "payment": payment,
+                        "ride": ride
+                    }),
+                ))
+            })
+        },
+    )
+    .await?;
+
+    Ok((status, Json(body)))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/rides", post(create_ride).get(list_rides))
         .add("/rides/{id}", get(get_ride))
         .add("/rides/{id}/cancel", post(cancel_ride))
+        .add("/rides/{id}/rate", post(rate_ride))
+        .add("/rides/{id}/pay", post(pay_ride))
 }

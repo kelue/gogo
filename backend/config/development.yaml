@@ -16,6 +16,7 @@ server:
       allow_headers:
         - content-type
         - authorization
+        - idempotency-key
       allow_methods:
         - GET
         - POST
