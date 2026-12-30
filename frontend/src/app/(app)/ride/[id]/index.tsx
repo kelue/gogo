@@ -214,6 +214,9 @@ export default function ActiveRideScreen() {
   const [paidPayment, setPaidPayment] = useState<PaymentDto | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(296);
 
+  const finishedScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(
+    null,
+  );
   const ratingInFlightRef = useRef(false);
   const cancelOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appStateRef = useRef(AppState.currentState);
@@ -672,6 +675,7 @@ export default function ActiveRideScreen() {
           ) : null}
 
           <ScrollView
+            ref={finishedScrollRef}
             contentContainerStyle={[
               styles.finishedScrollContent,
               openedFromMyRides && styles.finishedScrollContentFromList,
@@ -762,6 +766,13 @@ export default function ActiveRideScreen() {
                       testID="rating-comment-input"
                       value={ratingComment}
                       onChangeText={setRatingComment}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          finishedScrollRef.current?.scrollToEnd({
+                            animated: true,
+                          });
+                        }, 120);
+                      }}
                       placeholder="Add a comment (optional)"
                       placeholderTextColor="#9B9B9B"
                       editable={!isSubmittingRating}
@@ -836,12 +847,7 @@ export default function ActiveRideScreen() {
             ) : null}
           </ScrollView>
 
-          <View
-            style={[
-              styles.finishedFooter,
-              { paddingBottom: Math.max(insets.bottom + 20, 28) },
-            ]}
-          >
+          <View style={styles.finishedFooter}>
             {openedFromMyRides ? (
               !isPaid && isOwner ? (
                 <>
@@ -970,12 +976,7 @@ export default function ActiveRideScreen() {
           </View>
         </View>
 
-        <View
-          style={[
-            styles.finishedFooter,
-            { paddingBottom: Math.max(insets.bottom + 20, 28) },
-          ]}
-        >
+        <View style={styles.finishedFooter}>
           <Pressable
             accessibilityRole="button"
             onPress={() => router.replace('/(app)/book/pickup' as never)}
@@ -1684,6 +1685,7 @@ const styles = StyleSheet.create({
   finishedFooter: {
     paddingHorizontal: 24,
     paddingTop: 12,
+    paddingBottom: 20,
     gap: 10,
   },
   backHomeLinkWrap: {
