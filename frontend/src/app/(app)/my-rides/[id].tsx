@@ -254,20 +254,22 @@ export default function RideDetailsScreen() {
               </View>
             ) : null}
 
-            <View style={styles.metaRow}>
-              <View style={styles.detailGroup}>
-                <Text style={styles.label}>Ride Type:</Text>
-                <Text style={styles.value}>
-                  {getRideTypeLabel(isEditing ? editTier : ride.ride_type)}
-                </Text>
+            {!isScheduled || isEditing ? (
+              <View style={styles.metaRow}>
+                <View style={styles.detailGroup}>
+                  <Text style={styles.label}>Ride Type:</Text>
+                  <Text style={styles.value}>
+                    {getRideTypeLabel(isEditing ? editTier : ride.ride_type)}
+                  </Text>
+                </View>
+                <View style={[styles.detailGroup, styles.rightAlign]}>
+                  <Text style={styles.label}>Fare:</Text>
+                  <Text style={styles.fareValue}>
+                    {formatNaira(ride.final_fare_kobo)}
+                  </Text>
+                </View>
               </View>
-              <View style={[styles.detailGroup, styles.rightAlign]}>
-                <Text style={styles.label}>Fare:</Text>
-                <Text style={styles.fareValue}>
-                  {formatNaira(ride.final_fare_kobo)}
-                </Text>
-              </View>
-            </View>
+            ) : null}
 
             {isEditing ? (
               <View style={styles.editPanel}>
@@ -502,14 +504,15 @@ const styles = StyleSheet.create({
   },
   label: {
     fontFamily: tokens.fonts.regular,
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 20,
     color: '#636363',
   },
   value: {
-    fontFamily: tokens.fonts.medium,
+    fontFamily: tokens.fonts.regular,
     fontSize: 16,
     lineHeight: 22,
-    color: tokens.colors.black,
+    color: '#000000',
   },
   metaRow: {
     flexDirection: 'row',
@@ -611,12 +614,11 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   footer: {
-    borderTopWidth: 1,
-    borderTopColor: tokens.colors.border,
-    paddingHorizontal: tokens.spacing.xl,
-    paddingVertical: tokens.spacing.md,
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    paddingBottom: 20,
     gap: 12,
-    backgroundColor: tokens.colors.white,
+    backgroundColor: '#FFFFFF',
   },
   infoRow: {
     flexDirection: 'row',
