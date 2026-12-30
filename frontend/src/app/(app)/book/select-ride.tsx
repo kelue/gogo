@@ -237,7 +237,7 @@ export default function SelectRideScreen() {
   };
 
   const handleSchedule = () => {
-    toast.show('Scheduling is coming in Wave 2.', 'info');
+    router.push('/(app)/book/schedule' as never);
   };
 
   const fareErrorMessage =

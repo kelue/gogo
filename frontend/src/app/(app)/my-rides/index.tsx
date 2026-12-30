@@ -21,6 +21,7 @@ import {
   groupRidesByMonth,
   type RideMonthSection,
 } from '../../../lib/rideHistory';
+import { formatScheduleDateTime } from '../../../components/ScheduleConfirmSheet';
 import type { ListRidesResponse, RideDto } from '../../../lib/types';
 import { useBookingStore } from '../../../store/bookingStore';
 import { tokens } from '../../../theme/tokens';
@@ -55,16 +56,25 @@ export default function MyRidesScreen() {
     queryFn: () => apiFetch<ListRidesResponse>('/api/v1/rides?scope=history'),
   });
 
+  const {
+    data: scheduledData,
+    refetch: refetchScheduled,
+  } = useQuery({
+    queryKey: ['rides', 'scheduled'],
+    queryFn: () => apiFetch<ListRidesResponse>('/api/v1/rides?scope=scheduled'),
+  });
+
   useFocusEffect(
     useCallback(() => {
       void refetch();
-    }, [refetch]),
+      void refetchScheduled();
+    }, [refetch, refetchScheduled]),
   );
 
   const handleManualRefresh = useCallback(async () => {
     setIsManualRefreshing(true);
     try {
-      const result = await refetch();
+      const [result] = await Promise.all([refetch(), refetchScheduled()]);
       if (result.isError) {
         const msg =
           result.error instanceof ApiClientError
@@ -75,8 +85,9 @@ export default function MyRidesScreen() {
     } finally {
       setIsManualRefreshing(false);
     }
-  }, [refetch, toast]);
+  }, [refetch, refetchScheduled, toast]);
 
+  const scheduledRides = scheduledData?.rides ?? [];
   const rides = data?.rides ?? [];
   const sections = useMemo<RideMonthSection[]>(
     () => groupRidesByMonth(rides),
@@ -219,7 +230,7 @@ export default function MyRidesScreen() {
             onRetry={() => void refetch()}
           />
         </View>
-      ) : sections.length === 0 ? (
+      ) : sections.length === 0 && scheduledRides.length === 0 ? (
         <View style={styles.centeredState}>
           <StateView
             testID="my-rides-empty"
@@ -248,6 +259,39 @@ export default function MyRidesScreen() {
             <Text style={styles.sectionHeader}>{section.title}</Text>
           )}
           stickySectionHeadersEnabled={false}
+          ListHeaderComponent={
+            scheduledRides.length > 0 ? (
+              <View style={styles.scheduledSection}>
+                <Text style={styles.scheduledHeading}>Scheduled Rides</Text>
+                {scheduledRides.map((ride) => (
+                  <Pressable
+                    key={ride.id}
+                    testID={`scheduled-ride-card-${ride.id}`}
+                    accessibilityRole="button"
+                    onPress={() => router.push(`/my-rides/${ride.id}` as never)}
+                    style={({ pressed }) => [
+                      styles.scheduledCard,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <View style={styles.scheduledTextCol}>
+                      <Text style={styles.scheduledDest} numberOfLines={1}>
+                        {ride.destination_address}
+                      </Text>
+                      <Text style={styles.scheduledTime}>
+                        {ride.scheduled_for
+                          ? formatScheduleDateTime(new Date(ride.scheduled_for))
+                          : formatRideDateTime(ride.created_at)}
+                      </Text>
+                    </View>
+                    <Text style={styles.scheduledFare}>
+                      {formatNaira(ride.final_fare_kobo)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : undefined
+          }
           contentContainerStyle={styles.listContent}
           SectionSeparatorComponent={() => <View style={styles.sectionSpacer} />}
           ItemSeparatorComponent={() => <View style={styles.itemSpacer} />}
@@ -447,5 +491,44 @@ const styles = StyleSheet.create({
     fontFamily: tokens.fonts.semibold,
     fontSize: tokens.typography.caption.fontSize,
     color: tokens.colors.textPrimary,
+  },
+  scheduledSection: {
+    marginBottom: tokens.spacing.lg,
+    gap: tokens.spacing.sm,
+  },
+  scheduledHeading: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: 16,
+    color: tokens.colors.black,
+    marginBottom: 4,
+  },
+  scheduledCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing.md,
+    backgroundColor: tokens.colors.black,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  scheduledTextCol: {
+    flex: 1,
+    gap: 3,
+  },
+  scheduledDest: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 15,
+    color: tokens.colors.white,
+  },
+  scheduledTime: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 13,
+    color: '#CFCFCF',
+  },
+  scheduledFare: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: 15,
+    color: tokens.colors.white,
   },
 });
