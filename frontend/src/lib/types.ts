@@ -48,6 +48,11 @@ export type RideStatus =
 
 export type PaymentMethod = 'cash' | 'bank_transfer' | 'ussd' | 'card';
 
+export interface Coords {
+  lat: number;
+  lng: number;
+}
+
 export interface DriverDto {
   id: string;
   full_name: string;
