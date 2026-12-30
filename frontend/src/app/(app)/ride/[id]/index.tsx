@@ -2,10 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,6 +18,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
 import { DriverAvatarArt, TripCompleteArt } from '../../../../../assets/figma';
 import { CancelRideModal } from '../../../../components/CancelRideModal';
+import { PaymentMethodSheet } from '../../../../components/PaymentMethodSheet';
 import {
   RideMap,
   interpolateDriverPosition,
@@ -21,7 +27,15 @@ import { RideOptionsSheet } from '../../../../components/RideOptionsSheet';
 import { Button, Card, StateView, useToast } from '../../../../components/ui';
 import { ApiClientError, apiFetch } from '../../../../lib/apiClient';
 import { formatNaira } from '../../../../lib/currency';
-import type { Coords, RideDto, RideStatus } from '../../../../lib/types';
+import { getPaymentMethodLabel } from '../../../../lib/rideHistory';
+import type {
+  Coords,
+  PayRideResponse,
+  PaymentDto,
+  RateRidePayload,
+  RideDto,
+  RideStatus,
+} from '../../../../lib/types';
 import { tokens } from '../../../../theme/tokens';
 
 const ACTIVE_POLLING_STATUSES: ReadonlySet<RideStatus> = new Set([
@@ -99,6 +113,20 @@ function BackArrowIcon() {
   );
 }
 
+function StarIcon({ filled }: { filled: boolean }) {
+  return (
+    <Svg width={28} height={28} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 2.5L14.94 8.46L21.52 9.42L16.76 14.05L17.88 20.6L12 17.5L6.12 20.6L7.24 14.05L2.48 9.42L9.06 8.46L12 2.5Z"
+        fill={filled ? tokens.colors.black : 'none'}
+        stroke={filled ? tokens.colors.black : tokens.colors.textMuted}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 function resolveMapDriverLocation(
   ride: RideDto,
   pickup: Coords,
@@ -129,6 +157,7 @@ function resolveMapDriverLocation(
 export default function ActiveRideScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const toast = useToast();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id?: string | string[] }>();
@@ -143,7 +172,22 @@ export default function ActiveRideScreen() {
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isAdvancing, setIsAdvancing] = useState(false);
+  const [selectedRating, setSelectedRating] = useState<number>(0);
+  const [ratingComment, setRatingComment] = useState('');
+  const [isSubmittingRating, setIsSubmittingRating] = useState(false);
+  const [ratingError, setRatingError] = useState<string | null>(null);
+  const [paymentSheetVisible, setPaymentSheetVisible] = useState(false);
+  const [paidPayment, setPaidPayment] = useState<PaymentDto | null>(null);
+  const ratingInFlightRef = useRef(false);
   const cancelOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setSelectedRating(0);
+    setRatingComment('');
+    setRatingError(null);
+    setPaymentSheetVisible(false);
+    setPaidPayment(null);
+  }, [rideId]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
@@ -285,6 +329,49 @@ export default function ActiveRideScreen() {
     }
   };
 
+  const handleSubmitRating = async () => {
+    if (!ride || selectedRating < 1 || ratingInFlightRef.current || isSubmittingRating) {
+      return;
+    }
+
+    ratingInFlightRef.current = true;
+    setIsSubmittingRating(true);
+    setRatingError(null);
+
+    try {
+      const trimmedComment = ratingComment.trim();
+      const payload: RateRidePayload = {
+        rating: selectedRating,
+        ...(trimmedComment.length > 0 ? { comment: trimmedComment } : {}),
+      };
+      const updated = await apiFetch<RideDto>(
+        `/api/v1/rides/${encodeURIComponent(ride.id)}/rate`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+      queryClient.setQueryData(['rides', rideId], updated);
+      void queryClient.invalidateQueries({ queryKey: ['rides'] });
+      toast.show('Thanks for rating your trip!', 'success');
+    } catch (err) {
+      const message =
+        err instanceof ApiClientError
+          ? err.message
+          : 'Could not submit rating. Please try again.';
+      setRatingError(message);
+    } finally {
+      ratingInFlightRef.current = false;
+      setIsSubmittingRating(false);
+    }
+  };
+
+  const handlePaymentSuccess = (result: PayRideResponse) => {
+    setPaidPayment(result.payment);
+    queryClient.setQueryData(['rides', rideId], result.ride);
+    void queryClient.invalidateQueries({ queryKey: ['rides'] });
+  };
+
   if (!rideId) {
     return (
       <SafeAreaView style={styles.stateSafeArea}>
@@ -355,8 +442,14 @@ export default function ActiveRideScreen() {
       ride.status === 'arrived' ||
       ride.status === 'on_trip');
 
+  const isPaid = ride.payment_status === 'paid';
+  const finishedSheetMaxHeight = Math.max(360, Math.round(windowHeight * 0.66));
+
   return (
-    <View style={styles.screen}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={styles.screen}
+    >
       <View style={styles.mapContainer}>
         <RideMap
           pickup={pickup}
@@ -417,34 +510,139 @@ export default function ActiveRideScreen() {
         <View style={styles.sheetHandle} />
 
         {ride.status === 'finished' ? (
-          // Task 10 upgrades this branch with the 5-star rating form & PaymentMethodSheet.
-          <View testID="ride-finished-summary" style={styles.finishedContainer}>
+          <ScrollView
+            testID="ride-finished-summary"
+            style={{ maxHeight: finishedSheetMaxHeight }}
+            contentContainerStyle={styles.finishedContainer}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
             <TripCompleteArt width={56} height={56} />
-            <Text style={styles.statusTitle}>{copy.title}</Text>
-            <Text style={styles.statusSubtitleCenter}>{copy.subtitle}</Text>
+            <Text testID="finished-arrival-title" style={styles.finishedTitle}>
+              You have arrived {ride.destination_address}.
+            </Text>
+            <Text style={styles.statusSubtitleCenter}>
+              {ride.distance_km.toFixed(1)} km trip ·{' '}
+              {formatNaira(ride.final_fare_kobo)}
+            </Text>
+
+            <Card
+              variant="outlined"
+              padding={tokens.spacing.md}
+              style={styles.ratingCard}
+            >
+              {ride.rating != null ? (
+                <View testID="rating-submitted-view" style={styles.ratingSubmitted}>
+                  <Text style={styles.ratingPrompt}>Thanks for rating your trip</Text>
+                  <View style={styles.starsRow}>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <View key={star} style={styles.starStatic}>
+                        <StarIcon filled={star <= (ride.rating ?? 0)} />
+                      </View>
+                    ))}
+                  </View>
+                  {ride.rating_comment ? (
+                    <Text style={styles.ratingCommentSaved}>
+                      &ldquo;{ride.rating_comment}&rdquo;
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <View testID="rating-form-view" style={styles.ratingForm}>
+                  <Text style={styles.ratingPrompt}>How was your trip?</Text>
+                  <View style={styles.starsRow}>
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = star <= selectedRating;
+                      return (
+                        <Pressable
+                          key={star}
+                          testID={`rating-star-${star}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
+                          accessibilityState={{ selected: active }}
+                          disabled={isSubmittingRating}
+                          onPress={() => {
+                            setSelectedRating(star);
+                            if (ratingError) {
+                              setRatingError(null);
+                            }
+                          }}
+                          hitSlop={6}
+                          style={({ pressed }) => [
+                            styles.starButton,
+                            pressed && !isSubmittingRating && styles.pressed,
+                          ]}
+                        >
+                          <StarIcon filled={active} />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <TextInput
+                    testID="rating-comment-input"
+                    value={ratingComment}
+                    onChangeText={setRatingComment}
+                    placeholder="Add a comment (optional)"
+                    placeholderTextColor={tokens.colors.textMuted}
+                    editable={!isSubmittingRating}
+                    maxLength={300}
+                    style={styles.commentInput}
+                  />
+
+                  {ratingError ? (
+                    <View
+                      testID="rating-error-banner"
+                      accessibilityRole="alert"
+                      style={styles.errorBanner}
+                    >
+                      <Text style={styles.errorBannerText}>{ratingError}</Text>
+                    </View>
+                  ) : null}
+
+                  <Button
+                    testID="submit-rating-button"
+                    title="Submit Rating"
+                    variant="secondary"
+                    loading={isSubmittingRating}
+                    disabled={selectedRating === 0 || isSubmittingRating}
+                    onPress={() => void handleSubmitRating()}
+                    style={styles.fullButton}
+                  />
+                </View>
+              )}
+            </Card>
 
             <Card
               variant="surface"
               padding={tokens.spacing.md}
               style={styles.summaryCard}
             >
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Total fare</Text>
-                <Text style={styles.summaryFare}>
-                  {formatNaira(ride.final_fare_kobo)}
-                </Text>
-              </View>
-              <View style={styles.summaryDivider} />
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryMeta}>
-                  {ride.distance_km.toFixed(1)} km trip
-                </Text>
-                <View style={styles.statusPill}>
-                  <Text style={styles.statusPillText}>
-                    {ride.payment_status === 'paid' ? 'Paid' : 'Payment pending'}
+              <View style={styles.routeRow}>
+                <View style={styles.routePins}>
+                  <View style={styles.pickupDot} />
+                  <View style={styles.routeConnector} />
+                  <View style={styles.destinationSquare} />
+                </View>
+                <View style={styles.routeAddresses}>
+                  <Text style={styles.routeAddress} numberOfLines={1}>
+                    {ride.pickup_address}
+                  </Text>
+                  <Text style={styles.routeAddress} numberOfLines={1}>
+                    {ride.destination_address}
                   </Text>
                 </View>
               </View>
+
+              <View style={styles.summaryDivider} />
+
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Total fare</Text>
+                <Text testID="finished-fare-value" style={styles.summaryFare}>
+                  {formatNaira(ride.final_fare_kobo)}
+                </Text>
+              </View>
+
               {ride.driver ? (
                 <>
                   <View style={styles.summaryDivider} />
@@ -460,18 +658,69 @@ export default function ActiveRideScreen() {
                         {ride.driver.plate_number}
                       </Text>
                     </View>
+                    <View style={styles.ratingChip}>
+                      <Text style={styles.ratingText}>
+                        ★ {ride.driver.rating.toFixed(1)}
+                      </Text>
+                    </View>
                   </View>
                 </>
               ) : null}
             </Card>
 
+            {isPaid ? (
+              <Card
+                testID="ride-paid-receipt"
+                variant="outlined"
+                padding={tokens.spacing.md}
+                style={styles.paidReceiptCard}
+              >
+                <View style={styles.summaryRow}>
+                  <Text style={styles.paidTitle}>Payment Complete</Text>
+                  <View style={styles.paidPill}>
+                    <Text style={styles.paidPillText}>Paid</Text>
+                  </View>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryMeta}>Amount paid</Text>
+                  <Text style={styles.paidAmount}>
+                    {formatNaira(paidPayment?.amount_kobo ?? ride.final_fare_kobo)}
+                  </Text>
+                </View>
+                {paidPayment ? (
+                  <>
+                    <View style={styles.summaryRow}>
+                      <Text style={styles.summaryMeta}>Method</Text>
+                      <Text style={styles.paidMetaValue}>
+                        {getPaymentMethodLabel(paidPayment.method)}
+                      </Text>
+                    </View>
+                    <View style={styles.summaryRow}>
+                      <Text style={styles.summaryMeta}>Reference</Text>
+                      <Text style={styles.paidMetaValue}>
+                        {paidPayment.reference}
+                      </Text>
+                    </View>
+                  </>
+                ) : null}
+              </Card>
+            ) : (
+              <Button
+                testID="proceed-to-payment-button"
+                title="Proceed to Payment"
+                onPress={() => setPaymentSheetVisible(true)}
+                style={styles.fullButton}
+              />
+            )}
+
             <Button
               testID="finished-back-home-button"
               title="Back to Home"
+              variant={isPaid ? 'primary' : 'secondary'}
               onPress={handleGoHome}
               style={styles.fullButton}
             />
-          </View>
+          </ScrollView>
         ) : ride.status === 'cancelled' ? (
           <View testID="ride-cancelled-summary" style={styles.cancelledContainer}>
             <Text style={styles.statusTitle}>{copy.title}</Text>
@@ -630,7 +879,15 @@ export default function ActiveRideScreen() {
         loading={isCancelling}
         error={cancelError}
       />
-    </View>
+
+      <PaymentMethodSheet
+        visible={paymentSheetVisible}
+        onClose={() => setPaymentSheetVisible(false)}
+        ride={ride}
+        onPaymentSuccess={handlePaymentSuccess}
+        onAlreadyPaid={() => void refetch()}
+      />
+    </KeyboardAvoidingView>
   );
 }
 
@@ -894,6 +1151,108 @@ const styles = StyleSheet.create({
   finishedContainer: {
     alignItems: 'center',
     gap: tokens.spacing.md,
+    paddingBottom: tokens.spacing.xs,
+  },
+  finishedTitle: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: tokens.typography.h2.fontSize,
+    lineHeight: tokens.typography.h2.lineHeight,
+    color: tokens.colors.textPrimary,
+    textAlign: 'center',
+  },
+  ratingCard: {
+    width: '100%',
+  },
+  ratingForm: {
+    gap: tokens.spacing.md,
+    alignItems: 'center',
+  },
+  ratingSubmitted: {
+    gap: tokens.spacing.sm,
+    alignItems: 'center',
+  },
+  ratingPrompt: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: tokens.typography.body.fontSize,
+    lineHeight: tokens.typography.body.lineHeight,
+    color: tokens.colors.textPrimary,
+  },
+  starsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: tokens.spacing.sm,
+  },
+  starButton: {
+    padding: tokens.spacing.xs,
+  },
+  starStatic: {
+    padding: 2,
+  },
+  commentInput: {
+    width: '100%',
+    minHeight: 44,
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    borderColor: tokens.colors.border,
+    backgroundColor: tokens.colors.surface,
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.sm,
+    fontFamily: tokens.fonts.regular,
+    fontSize: tokens.typography.caption.fontSize,
+    color: tokens.colors.textPrimary,
+  },
+  ratingCommentSaved: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: tokens.typography.caption.fontSize,
+    color: tokens.colors.textSecondary,
+    textAlign: 'center',
+  },
+  errorBanner: {
+    width: '100%',
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.sm,
+    borderRadius: tokens.radii.sm,
+    backgroundColor: tokens.colors.errorSurface,
+    borderWidth: 1,
+    borderColor: tokens.colors.error,
+  },
+  errorBannerText: {
+    fontFamily: tokens.fonts.medium,
+    fontSize: tokens.typography.caption.fontSize,
+    color: tokens.colors.error,
+  },
+  paidReceiptCard: {
+    width: '100%',
+    gap: tokens.spacing.sm,
+    borderColor: tokens.colors.success,
+    backgroundColor: tokens.colors.successSurface,
+  },
+  paidTitle: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: tokens.typography.body.fontSize,
+    color: tokens.colors.textPrimary,
+  },
+  paidPill: {
+    paddingHorizontal: tokens.spacing.sm + 2,
+    paddingVertical: 3,
+    borderRadius: tokens.radii.pill,
+    backgroundColor: tokens.colors.success,
+  },
+  paidPillText: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: tokens.typography.small.fontSize,
+    color: tokens.colors.white,
+  },
+  paidAmount: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: tokens.typography.body.fontSize,
+    color: tokens.colors.textPrimary,
+  },
+  paidMetaValue: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: tokens.typography.caption.fontSize,
+    color: tokens.colors.textPrimary,
   },
   summaryCard: {
     width: '100%',
@@ -922,19 +1281,6 @@ const styles = StyleSheet.create({
   summaryDivider: {
     height: 1,
     backgroundColor: tokens.colors.border,
-  },
-  statusPill: {
-    paddingHorizontal: tokens.spacing.sm + 2,
-    paddingVertical: 3,
-    borderRadius: tokens.radii.pill,
-    backgroundColor: tokens.colors.white,
-    borderWidth: 1,
-    borderColor: tokens.colors.border,
-  },
-  statusPillText: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.small.fontSize,
-    color: tokens.colors.textPrimary,
   },
   finishedDriverRow: {
     flexDirection: 'row',
