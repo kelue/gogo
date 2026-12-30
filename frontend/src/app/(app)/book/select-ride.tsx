@@ -81,6 +81,7 @@ export default function SelectRideScreen() {
   const setRideType = useBookingStore((state) => state.setRideType);
 
   const carouselRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const submitInFlightRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -180,10 +181,11 @@ export default function SelectRideScreen() {
   };
 
   const handleRequestPickup = async () => {
-    if (submitting || !selectedEstimate) {
+    if (submitInFlightRef.current || submitting || !selectedEstimate) {
       return;
     }
 
+    submitInFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
 
@@ -229,6 +231,7 @@ export default function SelectRideScreen() {
           : 'Could not request pickup. Please try again.';
       setSubmitError(message);
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   };

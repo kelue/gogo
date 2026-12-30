@@ -137,4 +137,20 @@ describe('apiClient', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
     expect(mockDeleteItemAsync).toHaveBeenCalledTimes(1);
   });
+
+  it('maps_dropped_response_body_to_network_error', async () => {
+    globalThis.fetch = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => {
+        throw new TypeError('network stream interrupted');
+      },
+    }) as unknown as typeof fetch;
+
+    await expect(apiFetch('/api/v1/health', { skipAuth: true })).rejects.toMatchObject({
+      status: 0,
+      code: 'NETWORK_ERROR',
+    });
+  });
 });

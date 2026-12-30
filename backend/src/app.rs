@@ -15,7 +15,7 @@ use loco_rs::{
 pub use migration::Migrator;
 
 use crate::{
-    common::error::not_found_handler,
+    common::error::{method_not_allowed_handler, not_found_handler},
     controllers,
     domain::simulator::{simulator_auto_advance_secs, simulator_enabled, spawn_auto_advance_worker},
     fixtures,
@@ -77,7 +77,9 @@ impl Hooks for App {
         if simulator_enabled(&ctx.config) && interval_secs > 0 {
             spawn_auto_advance_worker(ctx.db.clone(), interval_secs);
         }
-        Ok(router.fallback(not_found_handler))
+        Ok(router
+            .fallback(not_found_handler)
+            .method_not_allowed_fallback(method_not_allowed_handler))
     }
 
     async fn connect_workers(_ctx: &AppContext, _queue: &Queue) -> Result<()> {

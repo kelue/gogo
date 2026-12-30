@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
 import { EmptyRidesArt } from '../../../../assets/figma';
-import { Button, Card, StateView } from '../../../components/ui';
+import { Button, Card, StateView, useToast } from '../../../components/ui';
 import { ApiClientError, apiFetch } from '../../../lib/apiClient';
 import { formatNaira } from '../../../lib/currency';
 import {
@@ -22,6 +22,7 @@ import {
   type RideMonthSection,
 } from '../../../lib/rideHistory';
 import type { ListRidesResponse, RideDto } from '../../../lib/types';
+import { useBookingStore } from '../../../store/bookingStore';
 import { tokens } from '../../../theme/tokens';
 
 function BackArrowIcon() {
@@ -40,13 +41,14 @@ function BackArrowIcon() {
 
 export default function MyRidesScreen() {
   const router = useRouter();
+  const toast = useToast();
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 
   const {
     data,
     isLoading,
     isError,
     error,
-    isRefetching,
     refetch,
   } = useQuery({
     queryKey: ['rides', 'history'],
@@ -58,6 +60,22 @@ export default function MyRidesScreen() {
       void refetch();
     }, [refetch]),
   );
+
+  const handleManualRefresh = useCallback(async () => {
+    setIsManualRefreshing(true);
+    try {
+      const result = await refetch();
+      if (result.isError) {
+        const msg =
+          result.error instanceof ApiClientError
+            ? result.error.message
+            : 'Could not refresh rides. Showing saved history.';
+        toast.show(msg, 'error');
+      }
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  }, [refetch, toast]);
 
   const rides = data?.rides ?? [];
   const sections = useMemo<RideMonthSection[]>(
@@ -213,7 +231,10 @@ export default function MyRidesScreen() {
           <Button
             testID="my-rides-book-button"
             title="Book a Ride"
-            onPress={() => router.push('/(app)/book/pickup' as never)}
+            onPress={() => {
+              useBookingStore.getState().reset();
+              router.push('/(app)/book/pickup' as never);
+            }}
             style={styles.emptyActionButton}
           />
         </View>
@@ -232,8 +253,8 @@ export default function MyRidesScreen() {
           ItemSeparatorComponent={() => <View style={styles.itemSpacer} />}
           refreshControl={
             <RefreshControl
-              refreshing={isRefetching && !isLoading}
-              onRefresh={() => void refetch()}
+              refreshing={isManualRefreshing}
+              onRefresh={() => void handleManualRefresh()}
               tintColor={tokens.colors.black}
             />
           }

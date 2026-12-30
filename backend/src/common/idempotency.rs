@@ -24,7 +24,7 @@ pub fn extract_idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> 
         .to_str()
         .map_err(|_| {
             ApiError::bad_request(
-                "MISSING_IDEMPOTENCY_KEY",
+                "INVALID_IDEMPOTENCY_KEY",
                 "Idempotency-Key header must be valid ASCII",
             )
         })?
@@ -72,6 +72,12 @@ impl IdempotencyService {
             return Err(ApiError::bad_request(
                 "MISSING_IDEMPOTENCY_KEY",
                 "Idempotency-Key header cannot be empty",
+            ));
+        }
+        if key.len() > 255 {
+            return Err(ApiError::bad_request(
+                "INVALID_IDEMPOTENCY_KEY",
+                "Idempotency-Key header must be 255 characters or fewer",
             ));
         }
 

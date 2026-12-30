@@ -25,6 +25,10 @@ pub enum ApiError {
         code: String,
         message: String,
     },
+    MethodNotAllowed {
+        code: String,
+        message: String,
+    },
     Conflict {
         code: String,
         message: String,
@@ -68,6 +72,13 @@ impl ApiError {
 
     pub fn not_found(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::NotFound {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    pub fn method_not_allowed(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::MethodNotAllowed {
             code: code.into(),
             message: message.into(),
         }
@@ -120,6 +131,9 @@ impl ApiError {
             Self::Unauthorized { code, message } => (StatusCode::UNAUTHORIZED, code, message, None),
             Self::Forbidden { code, message } => (StatusCode::FORBIDDEN, code, message, None),
             Self::NotFound { code, message } => (StatusCode::NOT_FOUND, code, message, None),
+            Self::MethodNotAllowed { code, message } => {
+                (StatusCode::METHOD_NOT_ALLOWED, code, message, None)
+            }
             Self::Conflict {
                 code,
                 message,
@@ -168,4 +182,8 @@ impl IntoResponse for ApiError {
 
 pub async fn not_found_handler() -> ApiError {
     ApiError::not_found("NOT_FOUND", "The requested resource was not found")
+}
+
+pub async fn method_not_allowed_handler() -> ApiError {
+    ApiError::method_not_allowed("METHOD_NOT_ALLOWED", "HTTP method not allowed for this resource")
 }

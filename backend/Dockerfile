@@ -7,14 +7,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml Cargo.lock* ./
+COPY Cargo.toml Cargo.lock ./
 COPY migration ./migration
 COPY src ./src
 COPY config ./config
 
-RUN cargo build --release --locked 2>/dev/null || cargo build --release
+RUN cargo build --release --locked
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 WORKDIR /app
 
@@ -25,8 +25,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /app/target/release/gogo_backend /app/gogo_backend
 COPY --from=builder /app/config /app/config
+COPY entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
 
 ENV LOCO_ENV=production
 EXPOSE 5150
 
-CMD ["/app/gogo_backend", "start"]
+CMD ["/app/entrypoint.sh"]

@@ -71,15 +71,17 @@ export default function OtpScreen() {
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
 
+  const isCoolingDown = cooldown > 0;
+
   useEffect(() => {
-    if (cooldown <= 0) {
+    if (!isCoolingDown) {
       return;
     }
     const timer = setInterval(() => {
       setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [cooldown]);
+  }, [isCoolingDown]);
 
   const handleCodeChange = (text: string) => {
     const cleaned = text.replace(/\D/g, '').slice(0, OTP_LENGTH);

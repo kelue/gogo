@@ -76,6 +76,7 @@ async fn health_returns_ok_and_api_error_envelope() {
 
     // 4. Unknown route returns 404 with standard error envelope
     let not_found_response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/v1/does-not-exist")
@@ -89,4 +90,26 @@ async fn health_returns_ok_and_api_error_envelope() {
     let nf_json: Value = serde_json::from_slice(&nf_body).unwrap();
     assert_eq!(nf_json["error"]["code"], "NOT_FOUND");
     assert!(nf_json["error"]["message"].is_string());
+
+    // 5. Wrong HTTP method on known route returns 405 with standard error envelope
+    let method_not_allowed_response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(method_not_allowed_response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let mna_body = method_not_allowed_response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let mna_json: Value = serde_json::from_slice(&mna_body).unwrap();
+    assert_eq!(mna_json["error"]["code"], "METHOD_NOT_ALLOWED");
+    assert!(mna_json["error"]["message"].is_string());
 }

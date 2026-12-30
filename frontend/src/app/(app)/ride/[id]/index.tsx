@@ -180,6 +180,9 @@ export default function ActiveRideScreen() {
   const [paidPayment, setPaidPayment] = useState<PaymentDto | null>(null);
   const ratingInFlightRef = useRef(false);
   const cancelOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appStateRef = useRef(AppState.currentState);
+  const rideStatusRef = useRef<RideStatus | undefined>(undefined);
+  const refetchRef = useRef<() => Promise<unknown>>(() => Promise.resolve());
 
   useEffect(() => {
     setSelectedRating(0);
@@ -191,7 +194,18 @@ export default function ActiveRideScreen() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
-      setIsAppActive(nextState === 'active');
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      const activeNow = nextState === 'active';
+      setIsAppActive(activeNow);
+      if (
+        prevState !== 'active' &&
+        activeNow &&
+        rideStatusRef.current &&
+        ACTIVE_POLLING_STATUSES.has(rideStatusRef.current)
+      ) {
+        void refetchRef.current();
+      }
     });
     return () => {
       subscription.remove();
@@ -227,6 +241,9 @@ export default function ActiveRideScreen() {
       return false;
     },
   });
+
+  rideStatusRef.current = ride?.status;
+  refetchRef.current = refetch;
 
   const pickup = useMemo<Coords | null>(
     () => (ride ? { lat: ride.pickup_lat, lng: ride.pickup_lng } : null),

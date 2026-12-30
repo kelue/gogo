@@ -171,40 +171,111 @@ pub async fn reset_drivers_online(db: &DatabaseConnection) -> Result<i64, ApiErr
     Ok(count)
 }
 
-async fn tick_active_rides(db: &DatabaseConnection, interval_secs: u64) {
-    if let Err(err) = db
-        .execute_unprepared(
-            "WITH due AS (
-                 SELECT DISTINCT ON (r.rider_id) r.id
-                 FROM rides r
-                 WHERE r.status = 'scheduled'
-                   AND r.scheduled_for IS NOT NULL
-                   AND r.scheduled_for <= NOW()
-                   AND NOT EXISTS (
-                       SELECT 1 FROM rides active
-                       WHERE active.rider_id = r.rider_id
-                         AND active.status IN ('searching', 'driver_on_the_way', 'arrived', 'on_trip')
-                   )
-                 ORDER BY r.rider_id, r.scheduled_for ASC, r.created_at ASC
-             )
-             UPDATE rides
-             SET status = 'searching',
-                 stage_updated_at = NOW(),
-                 updated_at = NOW()
-             FROM due
-             WHERE rides.id = due.id",
-        )
+async fn promote_due_scheduled_rides(db: &DatabaseConnection) {
+    let due_rows = match db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT DISTINCT ON (r.rider_id) r.id, r.rider_id
+             FROM rides r
+             WHERE r.status = 'scheduled'
+               AND r.scheduled_for IS NOT NULL
+               AND r.scheduled_for <= NOW()
+               AND NOT EXISTS (
+                   SELECT 1 FROM rides active
+                   WHERE active.rider_id = r.rider_id
+                     AND active.status IN ('searching', 'driver_on_the_way', 'arrived', 'on_trip')
+               )
+             ORDER BY r.rider_id, r.scheduled_for ASC, r.created_at ASC
+             LIMIT 50"
+                .to_string(),
+        ))
         .await
     {
-        tracing::warn!(error = %err, "simulator failed to promote due scheduled rides");
-    }
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(error = %err, "simulator failed to query due scheduled rides");
+            return;
+        }
+    };
 
-    let rows = match db
+    for row in due_rows {
+        let (Ok(ride_id), Ok(rider_id)) = (
+            row.try_get_by_index::<Uuid>(0),
+            row.try_get_by_index::<Uuid>(1),
+        ) else {
+            continue;
+        };
+
+        let txn = match db.begin().await {
+            Ok(txn) => txn,
+            Err(err) => {
+                tracing::warn!(error = %err, %ride_id, "simulator failed to begin promotion transaction");
+                continue;
+            }
+        };
+
+        let lock_key = format!("rider_active:{rider_id}");
+        let locked = match txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
+                [lock_key.into()],
+            ))
+            .await
+        {
+            Ok(Some(res)) => res.try_get_by_index::<bool>(0).unwrap_or(false),
+            Ok(None) => false,
+            Err(err) => {
+                tracing::warn!(error = %err, %ride_id, %rider_id, "simulator failed to try rider active lock");
+                continue;
+            }
+        };
+
+        if !locked {
+            // Skip contended rider so other riders can still be promoted this tick.
+            continue;
+        }
+
+        // Re-check active-ride exclusivity after acquiring the lock so concurrent commits are visible.
+        if let Err(err) = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE rides
+                 SET status = 'searching',
+                     stage_updated_at = NOW(),
+                     updated_at = NOW()
+                 WHERE id = $1
+                   AND status = 'scheduled'
+                   AND scheduled_for IS NOT NULL
+                   AND scheduled_for <= NOW()
+                   AND NOT EXISTS (
+                       SELECT 1 FROM rides active
+                       WHERE active.rider_id = $2
+                         AND active.status IN ('searching', 'driver_on_the_way', 'arrived', 'on_trip')
+                   )",
+                [ride_id.into(), rider_id.into()],
+            ))
+            .await
+        {
+            tracing::warn!(error = %err, %ride_id, %rider_id, "simulator failed to promote due scheduled ride");
+            continue;
+        }
+
+        if let Err(err) = txn.commit().await {
+            tracing::warn!(error = %err, %ride_id, %rider_id, "simulator failed to commit promotion transaction");
+        }
+    }
+}
+
+async fn tick_active_rides(db: &DatabaseConnection, interval_secs: u64) {
+    promote_due_scheduled_rides(db).await;
+
+    let assigned_rows = match db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT id
              FROM rides
-             WHERE status IN ('searching', 'driver_on_the_way', 'arrived', 'on_trip')
+             WHERE status IN ('driver_on_the_way', 'arrived', 'on_trip')
                AND stage_updated_at <= NOW() - make_interval(secs => $1)
              ORDER BY stage_updated_at ASC
              LIMIT 50",
@@ -214,17 +285,46 @@ async fn tick_active_rides(db: &DatabaseConnection, interval_secs: u64) {
     {
         Ok(rows) => rows,
         Err(err) => {
-            tracing::warn!(error = %err, "simulator failed to query active rides");
-            return;
+            tracing::warn!(error = %err, "simulator failed to query assigned active rides");
+            Vec::new()
         }
     };
 
-    for row in rows {
+    for row in assigned_rows {
         let Ok(ride_id) = row.try_get_by_index::<Uuid>(0) else {
             continue;
         };
         if let Err(err) = advance_ride_stage(db, ride_id).await {
             tracing::debug!(error = %err, %ride_id, "simulator skipped advancing ride");
+        }
+    }
+
+    let searching_rows = match db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id
+             FROM rides
+             WHERE status = 'searching'
+               AND stage_updated_at <= NOW() - make_interval(secs => $1)
+             ORDER BY stage_updated_at ASC
+             LIMIT 50",
+            [(interval_secs as f64).into()],
+        ))
+        .await
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(error = %err, "simulator failed to query searching rides");
+            return;
+        }
+    };
+
+    for row in searching_rows {
+        let Ok(ride_id) = row.try_get_by_index::<Uuid>(0) else {
+            continue;
+        };
+        if let Err(err) = advance_ride_stage(db, ride_id).await {
+            tracing::debug!(error = %err, %ride_id, "simulator skipped advancing searching ride");
         }
     }
 }

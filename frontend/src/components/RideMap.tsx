@@ -514,28 +514,30 @@ function OfflineSvgMap({
         ) : null}
       </Svg>
 
-      <View style={styles.offlineBadge}>
-        <View style={styles.offlineDot} />
-        <Text style={styles.offlineBadgeText}>Offline map preview</Text>
-      </View>
-
-      <View style={styles.legendRow}>
-        <View style={styles.legendItem}>
-          <View style={styles.legendPickupDot} />
-          <Text style={styles.legendText}>Pickup</Text>
+      <View pointerEvents="none" style={styles.offlineBottomBar}>
+        <View style={styles.legendRow}>
+          <View style={styles.legendItem}>
+            <View style={styles.legendPickupDot} />
+            <Text style={styles.legendText}>Pickup</Text>
+          </View>
+          {destination ? (
+            <View style={styles.legendItem}>
+              <View style={styles.legendDestSquare} />
+              <Text style={styles.legendText}>Destination</Text>
+            </View>
+          ) : null}
+          {driverLocation ? (
+            <View style={styles.legendItem}>
+              <View style={styles.legendDriverDot} />
+              <Text style={styles.legendText}>Driver</Text>
+            </View>
+          ) : null}
         </View>
-        {destination ? (
-          <View style={styles.legendItem}>
-            <View style={styles.legendDestSquare} />
-            <Text style={styles.legendText}>Destination</Text>
-          </View>
-        ) : null}
-        {driverLocation ? (
-          <View style={styles.legendItem}>
-            <View style={styles.legendDriverDot} />
-            <Text style={styles.legendText}>Driver</Text>
-          </View>
-        ) : null}
+
+        <View style={styles.offlineBadge}>
+          <View style={styles.offlineDot} />
+          <Text style={styles.offlineBadgeText}>Offline map preview</Text>
+        </View>
       </View>
     </View>
   );
@@ -697,10 +699,18 @@ const styles = StyleSheet.create({
     position: 'relative',
     backgroundColor: '#F2F3F5',
   },
-  offlineBadge: {
+  offlineBottomBar: {
     position: 'absolute',
-    top: tokens.spacing.lg,
+    left: tokens.spacing.lg,
     right: tokens.spacing.lg,
+    bottom: tokens.spacing.md,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing.sm,
+  },
+  offlineBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -723,9 +733,6 @@ const styles = StyleSheet.create({
     color: tokens.colors.textSecondary,
   },
   legendRow: {
-    position: 'absolute',
-    left: tokens.spacing.lg,
-    bottom: tokens.spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: tokens.spacing.md,

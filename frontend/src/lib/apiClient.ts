@@ -2,7 +2,7 @@ import { clearStoredToken, getStoredToken } from './authStorage';
 import type { ApiErrorEnvelope } from './types';
 
 export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:5150'
+  process.env.EXPO_PUBLIC_API_URL?.trim() || 'http://10.0.2.2:5150'
 ).replace(/\/+$/, '');
 
 export type ApiFetchOptions = RequestInit & {
@@ -107,7 +107,7 @@ function buildUrl(path: string): string {
     return path;
   }
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const baseUrl = (process.env.EXPO_PUBLIC_API_URL ?? API_BASE_URL).replace(/\/+$/, '');
+  const baseUrl = (process.env.EXPO_PUBLIC_API_URL?.trim() || API_BASE_URL).replace(/\/+$/, '');
   return `${baseUrl}${normalizedPath}`;
 }
 
@@ -172,8 +172,10 @@ export async function apiFetch<T>(
   }
 
   let response: Response;
+  let rawBody: string;
   try {
     response = await fetch(buildUrl(path), { ...rest, headers });
+    rawBody = await response.text();
   } catch (err) {
     if (err instanceof ApiClientError) {
       throw err;
@@ -184,8 +186,6 @@ export async function apiFetch<T>(
       'Unable to reach the server. Please check your connection and try again.',
     );
   }
-
-  const rawBody = await response.text();
 
   if (!response.ok) {
     const apiError = parseErrorResponse(response.status, response.statusText, rawBody);

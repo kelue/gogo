@@ -789,8 +789,8 @@ async fn strict_state_machine_and_cancel_rules() {
                 .any(|r| r["id"] == r1_id)
         );
 
-        // 2. Book ride 2, advance to on_trip, insert a pending ride_share, cancel during on_trip,
-        // verify cascade and that driver is freed for rider 2.
+        // 2. Book ride 2, advance to on_trip, insert both a pending and an accepted ride_share,
+        // cancel during on_trip, verify cascade and that driver is freed for rider 2.
         let (c2, r2) = send_json(
             app.clone(),
             "POST",
@@ -818,15 +818,24 @@ async fn strict_state_machine_and_cancel_rules() {
             assert_eq!(j["status"], expected);
         }
 
-        let share_id = Uuid::new_v4();
+        let pending_share_id = Uuid::new_v4();
+        let accepted_share_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO ride_shares (id, ride_id, owner_user_id, corider_user_id, initiated_by, corider_pickup_address, corider_destination_address, status) \
+             VALUES ($1, $2, $3, $4, 'owner_invite', 'Yaba', 'Lekki', 'pending')",
+            [pending_share_id.into(), r2_uuid.into(), uid1.into(), uid2.into()],
+        ))
+        .await
+        .expect("insert pending test share");
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO ride_shares (id, ride_id, owner_user_id, corider_user_id, initiated_by, corider_pickup_address, corider_destination_address, status) \
              VALUES ($1, $2, $3, $4, 'owner_invite', 'Yaba', 'Lekki', 'accepted')",
-            [share_id.into(), r2_uuid.into(), uid1.into(), uid2.into()],
+            [accepted_share_id.into(), r2_uuid.into(), uid1.into(), uid2.into()],
         ))
         .await
-        .expect("insert test share");
+        .expect("insert accepted test share");
 
         let (cancel_on_trip_s, cancel_on_trip_j) = send_json(
             app.clone(),
@@ -840,18 +849,20 @@ async fn strict_state_machine_and_cancel_rules() {
         assert_eq!(cancel_on_trip_s, StatusCode::OK);
         assert_eq!(cancel_on_trip_j["status"], "cancelled");
 
-        let share_status: String = db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT status FROM ride_shares WHERE id = $1",
-                [share_id.into()],
-            ))
-            .await
-            .unwrap()
-            .unwrap()
-            .try_get_by_index(0)
-            .unwrap();
-        assert_eq!(share_status, "cancelled");
+        for share_id in [pending_share_id, accepted_share_id] {
+            let share_status: String = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT status FROM ride_shares WHERE id = $1",
+                    [share_id.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get_by_index(0)
+                .unwrap();
+            assert_eq!(share_status, "cancelled");
+        }
 
         // Next rider can now immediately receive the freed driver.
         let (c3, r3) = send_json(

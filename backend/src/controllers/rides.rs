@@ -12,7 +12,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, controller::Routes};
 use sea_orm::{
-    ConnectionTrait, DbBackend, Statement, TransactionTrait,
+    ConnectionTrait, DbBackend, SqlErr, Statement, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -223,6 +223,16 @@ pub async fn create_ride(
                 ))
                 .await
                 .map_err(|err| {
+                    if matches!(
+                        err.sql_err(),
+                        Some(SqlErr::UniqueConstraintViolation(ref msg))
+                            if msg.contains("uq_rides_rider_active")
+                    ) {
+                        return ApiError::conflict(
+                            "ACTIVE_RIDE_EXISTS",
+                            "You already have an active ride.",
+                        );
+                    }
                     tracing::error!(error = %err, %rider_id, "failed to insert ride");
                     ApiError::internal("DB_ERROR", "Failed to create ride")
                 })?;

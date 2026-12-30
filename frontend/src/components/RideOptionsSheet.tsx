@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Pressable,
   Share,
@@ -92,17 +92,32 @@ export function RideOptionsSheet({
   onReportPress,
 }: RideOptionsSheetProps) {
   const toast = useToast();
+  const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleShare = async () => {
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current) {
+        clearTimeout(shareTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleShare = () => {
+    const message = buildShareMessage(ride);
     onClose();
-    try {
-      await Share.share({
-        title: 'GoGo Ride Info',
-        message: buildShareMessage(ride),
-      });
-    } catch {
-      toast.show('Could not share ride details right now.', 'error');
+    if (shareTimerRef.current) {
+      clearTimeout(shareTimerRef.current);
     }
+    // Wait briefly so the Modal finishes dismissing on iOS before opening the native share sheet.
+    shareTimerRef.current = setTimeout(() => {
+      shareTimerRef.current = null;
+      void Share.share({
+        title: 'GoGo Ride Info',
+        message,
+      }).catch(() => {
+        toast.show('Could not share ride details right now.', 'error');
+      });
+    }, 220);
   };
 
   const handleCancel = () => {
@@ -127,7 +142,7 @@ export function RideOptionsSheet({
           testID="ride-option-share"
           accessibilityRole="button"
           accessibilityLabel="Share Ride Info"
-          onPress={() => void handleShare()}
+          onPress={handleShare}
           style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
         >
           <View style={styles.iconWrap}>

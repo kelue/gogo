@@ -359,7 +359,7 @@ async fn otp_expired_rejected() {
     let ((status, _), logged_code) =
         request_otp_capturing_code(app.clone(), "phone", &e164_phone, &e164_phone).await;
     assert_eq!(status, StatusCode::OK);
-    let code = logged_code.unwrap_or_else(|| "1234".to_string());
+    let code = logged_code.expect("expected generated dev OTP to be logged");
 
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -500,6 +500,19 @@ async fn idempotency_replays_identical_response() {
     blank_headers.insert("idempotency-key", HeaderValue::from_static("   "));
     let blank_err = extract_idempotency_key(&blank_headers).unwrap_err();
     assert!(matches!(blank_err, ApiError::BadRequest { ref code, .. } if code == "MISSING_IDEMPOTENCY_KEY"));
+
+    let mut non_ascii_headers = HeaderMap::new();
+    non_ascii_headers.insert("idempotency-key", HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap());
+    let non_ascii_err = extract_idempotency_key(&non_ascii_headers).unwrap_err();
+    assert!(matches!(non_ascii_err, ApiError::BadRequest { ref code, .. } if code == "INVALID_IDEMPOTENCY_KEY"));
+
+    let overlong_key = "k".repeat(256);
+    let overlong_err = IdempotencyService::execute(&db, &overlong_key, user_id, endpoint, body, |_txn| {
+        Box::pin(async move { Ok((StatusCode::CREATED, json!({}))) })
+    })
+    .await
+    .unwrap_err();
+    assert!(matches!(overlong_err, ApiError::BadRequest { ref code, .. } if code == "INVALID_IDEMPOTENCY_KEY"));
 
     let calls = Arc::new(AtomicUsize::new(0));
     let calls1 = calls.clone();
