@@ -1,11 +1,15 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { formatNaira } from '../lib/currency';
-import { getRideTypeLabel } from '../lib/rideHistory';
 import type { RideType } from '../lib/types';
 import { tokens } from '../theme/tokens';
-import { BottomSheet, Button } from './ui';
+import { BottomSheet } from './ui';
 
 export interface ScheduleConfirmSheetProps {
   visible: boolean;
@@ -20,33 +24,43 @@ export interface ScheduleConfirmSheetProps {
   onConfirm: () => void;
 }
 
+function getOrdinalSuffix(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return 'th';
+  switch (day % 10) {
+    case 1:
+      return 'st';
+    case 2:
+      return 'nd';
+    case 3:
+      return 'rd';
+    default:
+      return 'th';
+  }
+}
+
+function formatCompactTime(date: Date): string {
+  const rawHours = date.getHours();
+  const hour12 = rawHours % 12 === 0 ? 12 : rawHours % 12;
+  const mins = String(date.getMinutes()).padStart(2, '0');
+  const period = rawHours >= 12 ? 'PM' : 'AM';
+  return `${hour12}:${mins}${period}`;
+}
+
 export function formatScheduleDateTime(date: Date): string {
-  const day = date.toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
-  const time = date.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-  return `${day}; ${time}`;
+  const day = date.getDate();
+  const month = date.toLocaleDateString('en-US', { month: 'long' });
+  const year = date.getFullYear();
+  return `${day}${getOrdinalSuffix(day)} ${month}, ${year}; ${formatCompactTime(date)}`;
 }
 
 export function formatReadyWindow(date: Date): string {
   const start = new Date(date.getTime() - 10 * 60 * 1000);
-  const startStr = start.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-  const endStr = date.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-  return `Get ready between ${startStr}–${endStr}.`;
+  const startH = start.getHours() % 12 === 0 ? 12 : start.getHours() % 12;
+  const startM = String(start.getMinutes()).padStart(2, '0');
+  const samePeriod = (start.getHours() >= 12) === (date.getHours() >= 12);
+  const startPeriod = samePeriod ? '' : start.getHours() >= 12 ? 'PM' : 'AM';
+  return `Get ready between ${startH}:${startM}${startPeriod}-${formatCompactTime(date)}.`;
 }
 
 function InfoIcon() {
@@ -63,13 +77,14 @@ function InfoIcon() {
   );
 }
 
+/**
+ * Confirm Ride Details bottom sheet matching Figma 36:1491.
+ */
 export function ScheduleConfirmSheet({
   visible,
   onClose,
   pickupAddress,
   destinationAddress,
-  rideType,
-  fareKobo,
   scheduledAt,
   submitting,
   errorMessage,
@@ -79,36 +94,29 @@ export function ScheduleConfirmSheet({
     <BottomSheet
       visible={visible}
       onClose={onClose}
-      title="Confirm Ride Details"
+      dismissible={!submitting}
       testID="schedule-confirm-sheet"
     >
       <View style={styles.content}>
-        <View style={styles.detailGroup}>
-          <Text style={styles.label}>Pick up Location:</Text>
-          <Text style={styles.value}>{pickupAddress}</Text>
-        </View>
+        <Text style={styles.heading}>{'Confirm\nRide Details'}</Text>
 
-        <View style={styles.detailGroup}>
-          <Text style={styles.label}>Destination:</Text>
-          <Text style={styles.value}>{destinationAddress}</Text>
-        </View>
-
-        <View style={styles.detailGroup}>
-          <Text style={styles.label}>Date and Time:</Text>
-          <Text style={styles.value}>{formatScheduleDateTime(scheduledAt)}</Text>
-        </View>
-
-        <View style={styles.metaRow}>
+        <View style={styles.detailsList}>
           <View style={styles.detailGroup}>
-            <Text style={styles.label}>Ride Type:</Text>
-            <Text style={styles.value}>{getRideTypeLabel(rideType)}</Text>
+            <Text style={styles.label}>Pick up Location:</Text>
+            <Text style={styles.value}>{pickupAddress}</Text>
           </View>
-          {fareKobo != null ? (
-            <View style={[styles.detailGroup, styles.fareRight]}>
-              <Text style={styles.label}>Estimated Fare:</Text>
-              <Text style={styles.fareValue}>{formatNaira(fareKobo)}</Text>
-            </View>
-          ) : null}
+
+          <View style={styles.detailGroup}>
+            <Text style={styles.label}>Destination:</Text>
+            <Text style={styles.value}>{destinationAddress}</Text>
+          </View>
+
+          <View style={styles.detailGroup}>
+            <Text style={styles.label}>Date and Time:</Text>
+            <Text style={styles.value}>
+              {formatScheduleDateTime(scheduledAt)}
+            </Text>
+          </View>
         </View>
 
         <View style={styles.infoRow}>
@@ -125,14 +133,23 @@ export function ScheduleConfirmSheet({
           </View>
         ) : null}
 
-        <Button
+        <Pressable
           testID="confirm-schedule-ride-button"
-          title="Schedule Ride"
-          loading={submitting}
+          accessibilityRole="button"
+          accessibilityLabel="Schedule Ride"
           disabled={submitting}
           onPress={onConfirm}
-          style={styles.confirmButton}
-        />
+          style={({ pressed }) => [
+            styles.confirmBtn,
+            (submitting || pressed) && styles.pressed,
+          ]}
+        >
+          {submitting ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={styles.confirmBtnText}>Schedule Ride</Text>
+          )}
+        </Pressable>
       </View>
     </BottomSheet>
   );
@@ -140,57 +157,56 @@ export function ScheduleConfirmSheet({
 
 const styles = StyleSheet.create({
   content: {
-    gap: 18,
-    paddingTop: tokens.spacing.xs,
-    paddingBottom: tokens.spacing.sm,
+    paddingTop: 22,
+    paddingBottom: 8,
+  },
+  heading: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.64,
+    color: '#000000',
+  },
+  detailsList: {
+    marginTop: 28,
+    gap: 24,
   },
   detailGroup: {
-    gap: 6,
+    gap: 8,
   },
   label: {
     fontFamily: tokens.fonts.regular,
-    fontSize: 14,
+    fontSize: 16,
+    lineHeight: 20,
     color: '#636363',
   },
   value: {
-    fontFamily: tokens.fonts.medium,
+    fontFamily: tokens.fonts.regular,
     fontSize: 16,
     lineHeight: 22,
-    color: tokens.colors.black,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: tokens.spacing.md,
-  },
-  fareRight: {
-    alignItems: 'flex-end',
-  },
-  fareValue: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: 18,
-    color: tokens.colors.black,
+    color: '#000000',
   },
   infoRow: {
+    marginTop: 32,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
+    gap: 9,
   },
   infoText: {
     flex: 1,
     fontFamily: tokens.fonts.regular,
-    fontSize: 13,
+    fontSize: 14,
+    lineHeight: 19,
     color: '#636363',
   },
   termsText: {
-    color: tokens.colors.black,
-    fontFamily: tokens.fonts.medium,
+    color: '#000000',
   },
   errorBanner: {
-    padding: tokens.spacing.sm + 2,
-    borderRadius: tokens.radii.sm,
+    marginTop: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
     backgroundColor: tokens.colors.errorSurface,
     borderWidth: 1,
     borderColor: tokens.colors.error,
@@ -198,11 +214,25 @@ const styles = StyleSheet.create({
   errorText: {
     fontFamily: tokens.fonts.medium,
     fontSize: 13,
+    lineHeight: 18,
     color: tokens.colors.error,
   },
-  confirmButton: {
+  confirmBtn: {
+    marginTop: 20,
     width: '100%',
     height: 48,
-    marginTop: 4,
+    borderRadius: 42,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmBtnText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#FFFFFF',
+  },
+  pressed: {
+    opacity: 0.78,
   },
 });
