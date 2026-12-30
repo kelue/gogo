@@ -1,16 +1,20 @@
 import React, { useEffect, useRef } from 'react';
 import {
+  Image,
   Pressable,
   Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
 import { formatNaira } from '../lib/currency';
 import type { RideDto } from '../lib/types';
 import { tokens } from '../theme/tokens';
 import { BottomSheet, useToast } from './ui';
+
+const ICON_SHARE = require('../../assets/figma/booking/icon-share.png');
+const ICON_CANCEL = require('../../assets/figma/booking/icon-cancel.png');
+const ICON_REPORT = require('../../assets/figma/booking/icon-report.png');
 
 export interface RideOptionsSheetProps {
   visible: boolean;
@@ -19,50 +23,6 @@ export interface RideOptionsSheetProps {
   canCancel: boolean;
   onCancelPress: () => void;
   onReportPress: () => void;
-}
-
-function ShareIcon() {
-  return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Circle cx={18} cy={5} r={3} stroke={tokens.colors.textPrimary} strokeWidth={2} />
-      <Circle cx={6} cy={12} r={3} stroke={tokens.colors.textPrimary} strokeWidth={2} />
-      <Circle cx={18} cy={19} r={3} stroke={tokens.colors.textPrimary} strokeWidth={2} />
-      <Path
-        d="M8.59 13.51L15.42 17.49M15.41 6.51L8.59 10.49"
-        stroke={tokens.colors.textPrimary}
-        strokeWidth={2}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-function CancelIcon() {
-  return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Circle cx={12} cy={12} r={9} stroke={tokens.colors.error} strokeWidth={2} />
-      <Path
-        d="M9 9L15 15M15 9L9 15"
-        stroke={tokens.colors.error}
-        strokeWidth={2}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-function ReportIcon() {
-  return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M4 15S5 14 8 14 13 16 16 16 20 15 20 15V3S19 4 16 4 11 2 8 2 4 3 4 3V15ZM4 22V15"
-        stroke={tokens.colors.textPrimary}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
 }
 
 function buildShareMessage(ride: RideDto): string {
@@ -83,6 +43,9 @@ function buildShareMessage(ride: RideDto): string {
   return lines.join('\n');
 }
 
+/**
+ * Minimalist 3-row Ride Options sheet matching Figma 36:1347.
+ */
 export function RideOptionsSheet({
   visible,
   onClose,
@@ -108,7 +71,6 @@ export function RideOptionsSheet({
     if (shareTimerRef.current) {
       clearTimeout(shareTimerRef.current);
     }
-    // Wait briefly so the Modal finishes dismissing on iOS before opening the native share sheet.
     shareTimerRef.current = setTimeout(() => {
       shareTimerRef.current = null;
       void Share.share({
@@ -134,7 +96,6 @@ export function RideOptionsSheet({
     <BottomSheet
       visible={visible}
       onClose={onClose}
-      title="Ride Options"
       testID="ride-options-sheet"
     >
       <View style={styles.list}>
@@ -143,63 +104,39 @@ export function RideOptionsSheet({
           accessibilityRole="button"
           accessibilityLabel="Share Ride Info"
           onPress={handleShare}
-          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+          style={({ pressed }) => [styles.row, pressed && styles.pressed]}
         >
-          <View style={styles.iconWrap}>
-            <ShareIcon />
-          </View>
-          <View style={styles.textWrap}>
-            <Text style={styles.rowTitle}>Share Ride Info</Text>
-            <Text style={styles.rowSubtitle}>
-              Send trip route, fare, and driver details
-            </Text>
-          </View>
+          <Image source={ICON_SHARE} style={styles.icon} resizeMode="contain" />
+          <Text style={styles.label}>Share Ride Info</Text>
         </Pressable>
 
-        <View style={styles.divider} />
+        {canCancel ? (
+          <Pressable
+            testID="ride-option-cancel"
+            accessibilityRole="button"
+            accessibilityLabel="Cancel Ride"
+            onPress={handleCancel}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+          >
+            <Image
+              source={ICON_CANCEL}
+              style={styles.icon}
+              resizeMode="contain"
+            />
+            <Text style={styles.label}>Cancel Ride</Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           testID="ride-option-report"
           accessibilityRole="button"
           accessibilityLabel="Report Ride"
           onPress={handleReport}
-          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+          style={({ pressed }) => [styles.row, pressed && styles.pressed]}
         >
-          <View style={styles.iconWrap}>
-            <ReportIcon />
-          </View>
-          <View style={styles.textWrap}>
-            <Text style={styles.rowTitle}>Report Ride</Text>
-            <Text style={styles.rowSubtitle}>
-              Flag a safety, route, or vehicle issue
-            </Text>
-          </View>
+          <Image source={ICON_REPORT} style={styles.icon} resizeMode="contain" />
+          <Text style={styles.label}>Report Ride</Text>
         </Pressable>
-
-        {canCancel ? (
-          <>
-            <View style={styles.divider} />
-            <Pressable
-              testID="ride-option-cancel"
-              accessibilityRole="button"
-              accessibilityLabel="Cancel Ride"
-              onPress={handleCancel}
-              style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-            >
-              <View style={[styles.iconWrap, styles.dangerIconWrap]}>
-                <CancelIcon />
-              </View>
-              <View style={styles.textWrap}>
-                <Text style={[styles.rowTitle, styles.dangerText]}>
-                  Cancel Ride
-                </Text>
-                <Text style={styles.rowSubtitle}>
-                  End this trip request now
-                </Text>
-              </View>
-            </Pressable>
-          </>
-        ) : null}
       </View>
     </BottomSheet>
   );
@@ -207,50 +144,28 @@ export function RideOptionsSheet({
 
 const styles = StyleSheet.create({
   list: {
-    paddingBottom: tokens.spacing.xs,
+    paddingHorizontal: 15,
+    paddingTop: 28,
+    paddingBottom: 24,
+    gap: 36,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: tokens.spacing.md,
-    paddingVertical: tokens.spacing.md,
-    borderRadius: tokens.radii.md,
+    gap: 12,
   },
-  rowPressed: {
-    backgroundColor: tokens.colors.surface,
+  pressed: {
+    opacity: 0.65,
   },
-  iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: tokens.colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
+  icon: {
+    width: 32,
+    height: 32,
   },
-  dangerIconWrap: {
-    backgroundColor: tokens.colors.errorSurface,
-  },
-  textWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  dangerText: {
-    color: tokens.colors.error,
-  },
-  rowSubtitle: {
+  label: {
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: tokens.colors.border,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.6,
+    color: '#000000',
   },
 });

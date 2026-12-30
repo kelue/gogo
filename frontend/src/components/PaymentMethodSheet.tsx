@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import Svg, { Path, Rect } from 'react-native-svg';
 import { TripCompleteArt } from '../../assets/figma';
 import { ApiClientError, apiFetch, idempotencyKeys } from '../lib/apiClient';
 import { formatNaira } from '../lib/currency';
@@ -18,9 +18,13 @@ import type {
   PaymentMethod,
   RideDto,
 } from '../lib/types';
-import { useAuthStore } from '../store/authStore';
 import { tokens } from '../theme/tokens';
-import { BottomSheet, Button, Card, useToast } from './ui';
+import { BottomSheet, Card, useToast } from './ui';
+
+const ICON_CASH = require('../../assets/figma/booking/icon-cash.png');
+const ICON_BANK = require('../../assets/figma/booking/icon-bank.png');
+const ICON_USSD = require('../../assets/figma/booking/icon-ussd.png');
+const ICON_CARD = require('../../assets/figma/booking/icon-card.png');
 
 export interface PaymentMethodSheetProps {
   visible: boolean;
@@ -30,89 +34,42 @@ export interface PaymentMethodSheetProps {
   onAlreadyPaid?: () => void;
 }
 
-interface PaymentMethodOption {
+const PAYMENT_OPTIONS: Array<{
   method: PaymentMethod;
   label: string;
-  subtitle: string;
+  icon: ReturnType<typeof require>;
   testID: string;
-}
+}> = [
+  {
+    method: 'cash',
+    label: 'Cash',
+    icon: ICON_CASH,
+    testID: 'payment-method-cash',
+  },
+  {
+    method: 'bank_transfer',
+    label: 'Bank Transfer',
+    icon: ICON_BANK,
+    testID: 'payment-method-bank_transfer',
+  },
+  {
+    method: 'ussd',
+    label: 'USSD',
+    icon: ICON_USSD,
+    testID: 'payment-method-ussd',
+  },
+  {
+    method: 'card',
+    label: 'Credit/Debit Card',
+    icon: ICON_CARD,
+    testID: 'payment-method-card',
+  },
+];
 
-function PaymentIcon({ method }: { method: PaymentMethod }) {
-  switch (method) {
-    case 'cash':
-      return (
-        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-          <Rect
-            x={2}
-            y={6}
-            width={20}
-            height={12}
-            rx={2}
-            stroke={tokens.colors.textPrimary}
-            strokeWidth={2}
-          />
-          <Path
-            d="M12 15C13.6569 15 15 13.6569 15 12C15 10.3431 13.6569 9 12 9C10.3431 9 9 10.3431 9 12C9 13.6569 10.3431 15 12 15Z"
-            stroke={tokens.colors.textPrimary}
-            strokeWidth={2}
-          />
-        </Svg>
-      );
-    case 'bank_transfer':
-      return (
-        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-          <Path
-            d="M3 10L12 4L21 10M5 10V18M10 10V18M14 10V18M19 10V18M3 20H21"
-            stroke={tokens.colors.textPrimary}
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </Svg>
-      );
-    case 'ussd':
-      return (
-        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-          <Rect
-            x={6}
-            y={2}
-            width={12}
-            height={20}
-            rx={2.5}
-            stroke={tokens.colors.textPrimary}
-            strokeWidth={2}
-          />
-          <Path
-            d="M10 18H14"
-            stroke={tokens.colors.textPrimary}
-            strokeWidth={2}
-            strokeLinecap="round"
-          />
-        </Svg>
-      );
-    case 'card':
-    default:
-      return (
-        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-          <Rect
-            x={2}
-            y={5}
-            width={20}
-            height={14}
-            rx={2.5}
-            stroke={tokens.colors.textPrimary}
-            strokeWidth={2}
-          />
-          <Path
-            d="M2 10H22"
-            stroke={tokens.colors.textPrimary}
-            strokeWidth={2}
-          />
-        </Svg>
-      );
-  }
-}
-
+/**
+ * Minimalist 4-row Payment Method sheet matching Figma 36:1449,
+ * with a clean receipt confirmation view once paid.
+ */
 export function PaymentMethodSheet({
   visible,
   onClose,
@@ -121,9 +78,6 @@ export function PaymentMethodSheet({
   onAlreadyPaid,
 }: PaymentMethodSheetProps) {
   const toast = useToast();
-  const cardDisplayLabel = useAuthStore(
-    (state) => state.user?.card_display_label,
-  );
 
   const inFlightRef = useRef(false);
   const [submittingMethod, setSubmittingMethod] =
@@ -141,33 +95,6 @@ export function PaymentMethodSheet({
   }, [visible, ride.id, ride.payment_status]);
 
   const isPaying = submittingMethod !== null;
-
-  const options: PaymentMethodOption[] = [
-    {
-      method: 'cash',
-      label: 'Cash',
-      subtitle: 'Pay your driver directly in Naira',
-      testID: 'payment-method-cash',
-    },
-    {
-      method: 'bank_transfer',
-      label: 'Bank Transfer',
-      subtitle: 'Instant Nigerian bank transfer',
-      testID: 'payment-method-bank_transfer',
-    },
-    {
-      method: 'ussd',
-      label: 'USSD',
-      subtitle: 'Pay with your bank USSD code',
-      testID: 'payment-method-ussd',
-    },
-    {
-      method: 'card',
-      label: 'Credit/Debit Card',
-      subtitle: cardDisplayLabel ?? 'Visa / Mastercard on file',
-      testID: 'payment-method-card',
-    },
-  ];
 
   const handlePay = async (method: PaymentMethod) => {
     if (inFlightRef.current || isPaying || receipt) {
@@ -202,7 +129,6 @@ export function PaymentMethodSheet({
         setPayError(err.message);
         onAlreadyPaid?.();
       } else {
-        // Keep the idempotency key intact on failure so retries remain idempotent.
         const message =
           err instanceof ApiClientError
             ? err.message
@@ -220,7 +146,7 @@ export function PaymentMethodSheet({
       visible={visible}
       onClose={onClose}
       dismissible={!isPaying}
-      title={receipt ? 'Payment Receipt' : 'Select Payment Method'}
+      title={receipt ? 'Payment Receipt' : undefined}
       testID="payment-method-sheet"
     >
       {receipt ? (
@@ -259,26 +185,20 @@ export function PaymentMethodSheet({
             </View>
           </Card>
 
-          <Button
+          <Pressable
             testID="payment-receipt-done-button"
-            title="Done"
+            accessibilityRole="button"
             onPress={onClose}
-            style={styles.doneButton}
-          />
+            style={({ pressed }) => [
+              styles.doneBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.doneBtnText}>Done</Text>
+          </Pressable>
         </View>
       ) : (
-        <View style={styles.content}>
-          <Card
-            variant="surface"
-            padding={tokens.spacing.md}
-            style={styles.amountCard}
-          >
-            <Text style={styles.amountLabel}>Amount due</Text>
-            <Text testID="payment-sheet-fare" style={styles.amountValue}>
-              {formatNaira(ride.final_fare_kobo)}
-            </Text>
-          </Card>
-
+        <View style={styles.list}>
           {payError ? (
             <View
               testID="payment-error-banner"
@@ -289,50 +209,42 @@ export function PaymentMethodSheet({
             </View>
           ) : null}
 
-          <View style={styles.methodList}>
-            {options.map((option, index) => {
-              const isSelectedSubmitting = submittingMethod === option.method;
-              return (
-                <React.Fragment key={option.method}>
-                  {index > 0 ? <View style={styles.divider} /> : null}
-                  <Pressable
-                    testID={option.testID}
-                    accessibilityRole="button"
-                    accessibilityLabel={option.label}
-                    accessibilityState={{
-                      disabled: isPaying,
-                      busy: isSelectedSubmitting,
-                    }}
-                    disabled={isPaying}
-                    onPress={() => void handlePay(option.method)}
-                    style={({ pressed }) => [
-                      styles.methodRow,
-                      isPaying && !isSelectedSubmitting && styles.methodDisabled,
-                      pressed && !isPaying && styles.methodPressed,
-                    ]}
-                  >
-                    <View style={styles.iconWrap}>
-                      <PaymentIcon method={option.method} />
-                    </View>
-                    <View style={styles.methodTextWrap}>
-                      <Text style={styles.methodTitle}>{option.label}</Text>
-                      <Text style={styles.methodSubtitle} numberOfLines={1}>
-                        {option.subtitle}
-                      </Text>
-                    </View>
-                    {isSelectedSubmitting ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={tokens.colors.black}
-                      />
-                    ) : (
-                      <Text style={styles.chevron}>→</Text>
-                    )}
-                  </Pressable>
-                </React.Fragment>
-              );
-            })}
-          </View>
+          {PAYMENT_OPTIONS.map((option) => {
+            const isSelectedSubmitting = submittingMethod === option.method;
+            return (
+              <Pressable
+                key={option.method}
+                testID={option.testID}
+                accessibilityRole="button"
+                accessibilityLabel={option.label}
+                accessibilityState={{
+                  disabled: isPaying,
+                  busy: isSelectedSubmitting,
+                }}
+                disabled={isPaying}
+                onPress={() => void handlePay(option.method)}
+                style={({ pressed }) => [
+                  styles.methodRow,
+                  isPaying && !isSelectedSubmitting && styles.disabled,
+                  pressed && !isPaying && styles.pressed,
+                ]}
+              >
+                <Image
+                  source={option.icon}
+                  style={styles.icon}
+                  resizeMode="contain"
+                />
+                <Text style={styles.label}>{option.label}</Text>
+                {isSelectedSubmitting ? (
+                  <ActivityIndicator
+                    size="small"
+                    color="#000000"
+                    style={styles.spinner}
+                  />
+                ) : null}
+              </Pressable>
+            );
+          })}
         </View>
       )}
     </BottomSheet>
@@ -340,133 +252,116 @@ export function PaymentMethodSheet({
 }
 
 const styles = StyleSheet.create({
-  content: {
-    gap: tokens.spacing.md,
+  list: {
+    paddingHorizontal: 15,
+    paddingTop: 28,
+    paddingBottom: 24,
+    gap: 36,
   },
-  amountCard: {
+  methodRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: tokens.radii.md,
+    gap: 12,
   },
-  amountLabel: {
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textSecondary,
+  icon: {
+    width: 32,
+    height: 32,
   },
-  amountValue: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h2.fontSize,
-    color: tokens.colors.textPrimary,
+  label: {
+    flex: 1,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.6,
+    color: '#000000',
+  },
+  spinner: {
+    marginLeft: 8,
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  disabled: {
+    opacity: 0.4,
   },
   errorBanner: {
-    paddingHorizontal: tokens.spacing.md,
-    paddingVertical: tokens.spacing.sm,
-    borderRadius: tokens.radii.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
     backgroundColor: tokens.colors.errorSurface,
     borderWidth: 1,
     borderColor: tokens.colors.error,
   },
   errorText: {
     fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
+    fontSize: 13,
+    lineHeight: 18,
     color: tokens.colors.error,
-  },
-  methodList: {
-    borderWidth: 1,
-    borderColor: tokens.colors.border,
-    borderRadius: tokens.radii.card,
-    paddingHorizontal: tokens.spacing.md,
-  },
-  methodRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacing.md,
-    paddingVertical: tokens.spacing.md,
-  },
-  methodPressed: {
-    opacity: 0.75,
-  },
-  methodDisabled: {
-    opacity: 0.5,
-  },
-  iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: tokens.colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  methodTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  methodTitle: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  methodSubtitle: {
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  chevron: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: 16,
-    color: tokens.colors.textSecondary,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: tokens.colors.border,
   },
   receiptContainer: {
     alignItems: 'center',
-    gap: tokens.spacing.md,
-    paddingTop: tokens.spacing.xs,
+    gap: 14,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
   receiptTitle: {
     fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h3.fontSize,
-    color: tokens.colors.textPrimary,
+    fontSize: 18,
+    lineHeight: 24,
+    color: '#000000',
   },
   receiptAmount: {
     fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h1.fontSize,
-    color: tokens.colors.textPrimary,
+    fontSize: 28,
+    lineHeight: 34,
+    color: '#000000',
   },
   receiptCard: {
     width: '100%',
-    gap: tokens.spacing.sm,
-    borderRadius: tokens.radii.md,
+    gap: 10,
+    borderRadius: 12,
   },
   receiptRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: tokens.spacing.md,
+    gap: 12,
   },
   receiptLabel: {
     fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#636363',
   },
   receiptValue: {
     fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textPrimary,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#000000',
   },
   receiptSuccessValue: {
     fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.caption.fontSize,
+    fontSize: 13,
+    lineHeight: 18,
     color: tokens.colors.success,
   },
-  doneButton: {
+  divider: {
+    height: 1,
+    backgroundColor: tokens.colors.border,
+  },
+  doneBtn: {
     width: '100%',
-    marginTop: tokens.spacing.xs,
+    height: 48,
+    borderRadius: 42,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+  },
+  doneBtnText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#FFFFFF',
   },
 });

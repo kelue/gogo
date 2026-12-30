@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Pressable,
   StyleSheet,
@@ -7,7 +8,6 @@ import {
   View,
 } from 'react-native';
 import { tokens } from '../theme/tokens';
-import { Button } from './ui';
 
 export interface CancelRideModalProps {
   visible: boolean;
@@ -17,6 +17,9 @@ export interface CancelRideModalProps {
   error?: string | null;
 }
 
+/**
+ * Clean rounded Cancel Ride confirmation modal matching Figma 36:1555.
+ */
 export function CancelRideModal({
   visible,
   onClose,
@@ -49,14 +52,9 @@ export function CancelRideModal({
           accessibilityRole="alert"
           style={styles.card}
         >
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>!</Text>
-          </View>
-
-          <Text style={styles.title}>Cancel this ride?</Text>
+          <Text style={styles.title}>Cancel Ride</Text>
           <Text style={styles.description}>
-            Your driver may already be heading to your pickup point. Are you sure
-            you want to cancel this trip?
+            Are you sure you would like to cancel this ride?
           </Text>
 
           {error ? (
@@ -70,23 +68,37 @@ export function CancelRideModal({
           ) : null}
 
           <View style={styles.actions}>
-            <Button
+            <Pressable
               testID="confirm-cancel-ride-button"
-              title="Yes, Cancel Ride"
-              variant="danger"
-              loading={loading}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm"
               disabled={loading}
               onPress={onConfirm}
-              style={styles.fullButton}
-            />
-            <Button
+              style={({ pressed }) => [
+                styles.confirmBtn,
+                (loading || pressed) && styles.pressed,
+              ]}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.confirmText}>Confirm</Text>
+              )}
+            </Pressable>
+
+            <Pressable
               testID="keep-ride-button"
-              title="Keep Ride"
-              variant="secondary"
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
               disabled={loading}
               onPress={handleDismiss}
-              style={styles.fullButton}
-            />
+              style={({ pressed }) => [
+                styles.cancelBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           </View>
         </View>
       </View>
@@ -99,7 +111,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: tokens.spacing.xl,
+    paddingHorizontal: 24,
   },
   backdrop: {
     position: 'absolute',
@@ -107,73 +119,87 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: tokens.colors.overlay,
+    backgroundColor: 'rgba(0, 0, 0, 0.38)',
   },
   card: {
-    width: '100%',
-    maxWidth: 380,
-    borderRadius: tokens.radii.sheet,
-    backgroundColor: tokens.colors.white,
-    padding: tokens.spacing.xl,
+    width: 301,
+    maxWidth: '100%',
+    borderRadius: 27,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 40,
+    paddingTop: 46,
+    paddingBottom: 30,
     alignItems: 'center',
-    gap: tokens.spacing.md,
-    shadowColor: tokens.colors.black,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.16,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  badge: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: tokens.colors.errorSurface,
-    borderWidth: 1,
-    borderColor: tokens.colors.error,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: 22,
-    color: tokens.colors.error,
   },
   title: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h2.fontSize,
-    lineHeight: tokens.typography.h2.lineHeight,
-    color: tokens.colors.textPrimary,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 38,
+    color: '#000000',
     textAlign: 'center',
   },
   description: {
+    marginTop: 16,
+    maxWidth: 196,
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textSecondary,
+    fontSize: 16,
+    lineHeight: 22,
+    color: '#636363',
     textAlign: 'center',
   },
   errorBanner: {
     width: '100%',
-    paddingHorizontal: tokens.spacing.md,
-    paddingVertical: tokens.spacing.sm,
-    borderRadius: tokens.radii.sm,
+    marginTop: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
     backgroundColor: tokens.colors.errorSurface,
     borderWidth: 1,
     borderColor: tokens.colors.error,
   },
   errorText: {
     fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
+    fontSize: 13,
+    lineHeight: 18,
     color: tokens.colors.error,
     textAlign: 'center',
   },
   actions: {
     width: '100%',
-    marginTop: tokens.spacing.xs,
-    gap: tokens.spacing.sm,
+    marginTop: 28,
+    gap: 8,
   },
-  fullButton: {
+  confirmBtn: {
     width: '100%',
+    height: 48,
+    borderRadius: 42,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#FFFFFF',
+  },
+  cancelBtn: {
+    width: '100%',
+    height: 48,
+    borderRadius: 42,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#161616',
+  },
+  pressed: {
+    opacity: 0.72,
   },
 });

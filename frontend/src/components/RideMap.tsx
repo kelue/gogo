@@ -31,6 +31,7 @@ export interface RideMapProps {
   destination?: Coords;
   driverLocation?: Coords;
   status?: RideStatus;
+  hideLegend?: boolean;
   testForceOffline?: boolean;
   style?: StyleProp<ViewStyle>;
 }
@@ -110,9 +111,9 @@ export function buildLeafletHtml({
       var destinationMarker = L.marker(destinationLatLng, { icon: destinationIcon }).addTo(map);
       routePoints.push(destinationLatLng);
       L.polyline([pickupLatLng, destinationLatLng], {
-        color: '#161616',
-        weight: 4,
-        opacity: 0.9,
+        color: '#000000',
+        weight: 2.5,
+        opacity: 0.95,
         lineCap: 'round',
         lineJoin: 'round'
       }).addTo(map);
@@ -139,8 +140,11 @@ export function buildLeafletHtml({
         padding: 0;
         width: 100%;
         height: 100%;
-        background: #F4F5F6;
+        background: #F5F5F5;
         overflow: hidden;
+      }
+      .leaflet-tile-pane {
+        filter: grayscale(100%) brightness(1.12) contrast(0.78);
       }
       .gogo-marker {
         background: transparent;
@@ -181,8 +185,9 @@ export function buildLeafletHtml({
         background: #22C55E;
       }
       .leaflet-control-attribution {
-        font-size: 9px;
-        background: rgba(255, 255, 255, 0.8);
+        font-size: 8px;
+        opacity: 0.45;
+        background: rgba(255, 255, 255, 0.55);
       }
     </style>
   </head>
@@ -374,12 +379,14 @@ function OfflineSvgMap({
   pickup,
   destination,
   driverLocation,
+  hideLegend = false,
   width,
   height,
 }: {
   pickup: Coords;
   destination?: Coords;
   driverLocation?: Coords;
+  hideLegend?: boolean;
   width: number;
   height: number;
 }) {
@@ -402,7 +409,7 @@ function OfflineSvgMap({
   return (
     <View testID="ride-map-offline-fallback" style={styles.fallbackContainer}>
       <Svg width={width} height={height}>
-        <Rect x={0} y={0} width={width} height={height} fill="#F2F3F5" />
+        <Rect x={0} y={0} width={width} height={height} fill="#F5F5F5" />
 
         {/* Stylized Lagos street blocks */}
         <Path
@@ -425,7 +432,7 @@ function OfflineSvgMap({
             y1={0}
             x2={width * ratio}
             y2={height}
-            stroke="#E4E6EB"
+            stroke="#EAEAEA"
             strokeWidth={1}
           />
         ))}
@@ -436,7 +443,7 @@ function OfflineSvgMap({
             y1={height * ratio}
             x2={width}
             y2={height * ratio}
-            stroke="#E4E6EB"
+            stroke="#EAEAEA"
             strokeWidth={1}
           />
         ))}
@@ -444,7 +451,7 @@ function OfflineSvgMap({
         {/* Soft water edge accent evocative of Lagos Lagoon */}
         <Path
           d={`M ${width * 0.72} 0 Q ${width * 0.82} ${height * 0.3} ${width * 0.96} ${height * 0.46} L ${width} ${height * 0.46} L ${width} 0 Z`}
-          fill="#E6ECF2"
+          fill="#EEEEEE"
           opacity={0.7}
         />
 
@@ -514,31 +521,33 @@ function OfflineSvgMap({
         ) : null}
       </Svg>
 
-      <View pointerEvents="none" style={styles.offlineBottomBar}>
-        <View style={styles.legendRow}>
-          <View style={styles.legendItem}>
-            <View style={styles.legendPickupDot} />
-            <Text style={styles.legendText}>Pickup</Text>
+      {!hideLegend ? (
+        <View pointerEvents="none" style={styles.offlineBottomBar}>
+          <View style={styles.legendRow}>
+            <View style={styles.legendItem}>
+              <View style={styles.legendPickupDot} />
+              <Text style={styles.legendText}>Pickup</Text>
+            </View>
+            {destination ? (
+              <View style={styles.legendItem}>
+                <View style={styles.legendDestSquare} />
+                <Text style={styles.legendText}>Destination</Text>
+              </View>
+            ) : null}
+            {driverLocation ? (
+              <View style={styles.legendItem}>
+                <View style={styles.legendDriverDot} />
+                <Text style={styles.legendText}>Driver</Text>
+              </View>
+            ) : null}
           </View>
-          {destination ? (
-            <View style={styles.legendItem}>
-              <View style={styles.legendDestSquare} />
-              <Text style={styles.legendText}>Destination</Text>
-            </View>
-          ) : null}
-          {driverLocation ? (
-            <View style={styles.legendItem}>
-              <View style={styles.legendDriverDot} />
-              <Text style={styles.legendText}>Driver</Text>
-            </View>
-          ) : null}
-        </View>
 
-        <View style={styles.offlineBadge}>
-          <View style={styles.offlineDot} />
-          <Text style={styles.offlineBadgeText}>Offline map preview</Text>
+          <View style={styles.offlineBadge}>
+            <View style={styles.offlineDot} />
+            <Text style={styles.offlineBadgeText}>Offline map preview</Text>
+          </View>
         </View>
-      </View>
+      ) : null}
     </View>
   );
 }
@@ -548,6 +557,7 @@ export function RideMap({
   destination,
   driverLocation,
   status,
+  hideLegend = false,
   testForceOffline = false,
   style,
 }: RideMapProps) {
@@ -649,6 +659,7 @@ export function RideMap({
           pickup={pickup}
           destination={destination}
           driverLocation={resolvedDriver}
+          hideLegend={hideLegend}
           width={layout.width}
           height={layout.height}
         />

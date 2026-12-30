@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,13 +11,11 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
-import { DriverAvatarArt, TripCompleteArt } from '../../../../../assets/figma';
 import { CancelRideModal } from '../../../../components/CancelRideModal';
 import { IncomingShareBanner } from '../../../../components/IncomingShareBanner';
 import { PaymentMethodSheet } from '../../../../components/PaymentMethodSheet';
@@ -27,7 +26,9 @@ import {
 import { RideOptionsSheet } from '../../../../components/RideOptionsSheet';
 import { ShareInviteModal } from '../../../../components/ShareInviteModal';
 import { ShareRequestCard } from '../../../../components/ShareRequestCard';
-import { Button, Card, StateView, useToast } from '../../../../components/ui';
+import { FloatingRouteCard } from '../../../../components/booking/FloatingRouteCard';
+import { MapFadeOverlay } from '../../../../components/booking/MapFadeOverlay';
+import { Button, StateView, useToast } from '../../../../components/ui';
 import { ApiClientError, apiFetch } from '../../../../lib/apiClient';
 import { formatNaira } from '../../../../lib/currency';
 import { getPaymentMethodLabel } from '../../../../lib/rideHistory';
@@ -47,6 +48,10 @@ import type {
 import { useAuthStore } from '../../../../store/authStore';
 import { tokens } from '../../../../theme/tokens';
 
+const DRIVER_AVATAR = require('../../../../../assets/figma/booking/driver-avatar.png');
+const ICON_PHONE = require('../../../../../assets/figma/booking/icon-phone.png');
+const ICON_CHAT = require('../../../../../assets/figma/booking/icon-chat.png');
+
 const ACTIVE_POLLING_STATUSES: ReadonlySet<RideStatus> = new Set([
   'searching',
   'driver_on_the_way',
@@ -62,75 +67,23 @@ const CANCELLABLE_STATUSES: ReadonlySet<RideStatus> = new Set([
   'on_trip',
 ]);
 
-const STATUS_COPY: Record<RideStatus, { title: string; subtitle: string }> = {
-  scheduled: {
-    title: 'Your ride is scheduled.',
-    subtitle: 'We will match you with a nearby driver shortly before pickup.',
-  },
-  searching: {
-    title: 'Searching for a nearby driver...',
-    subtitle: 'Matching you with the closest GoGo driver in Lagos.',
-  },
-  driver_on_the_way: {
-    title: 'Driver is on the way.',
-    subtitle: 'Your driver is heading toward your pickup point.',
-  },
-  arrived: {
-    title: 'Your driver has arrived.',
-    subtitle: 'Meet your driver at the pickup location.',
-  },
-  on_trip: {
-    title: 'On the way to your destination.',
-    subtitle: 'Sit back and enjoy a safe ride with GoGo.',
-  },
-  finished: {
-    title: 'Trip complete',
-    subtitle: 'You have arrived at your destination.',
-  },
-  cancelled: {
-    title: 'Ride Cancelled.',
-    subtitle: 'This ride was cancelled. Ready for another trip whenever you are.',
-  },
-};
-
-const STAGE_STEPS: RideStatus[] = [
-  'searching',
-  'driver_on_the_way',
-  'arrived',
-  'on_trip',
-];
-
-function getStageProgressIndex(status: RideStatus): number {
-  if (status === 'finished') {
-    return STAGE_STEPS.length;
-  }
-  const idx = STAGE_STEPS.indexOf(status);
-  return idx >= 0 ? idx : 0;
+function formatCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-function BackArrowIcon() {
+function FigmaStarIcon({ filled }: { filled: boolean }) {
   return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+    <Svg width={48} height={48} viewBox="0 0 48 48" fill="none">
       <Path
-        d="M15 18L9 12L15 6"
-        stroke={tokens.colors.textPrimary}
-        strokeWidth={2.2}
+        d="M24 4.5L29.66 15.96L42.31 17.8L33.15 26.73L35.31 39.32L24 33.37L12.69 39.32L14.85 26.73L5.69 17.8L18.34 15.96L24 4.5Z"
+        fill={filled ? '#C2DFAD' : '#CBCBCB'}
+        stroke={filled ? '#C2DFAD' : '#CBCBCB'}
+        strokeWidth={2.5}
+        strokeLinejoin="round"
         strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function StarIcon({ filled }: { filled: boolean }) {
-  return (
-    <Svg width={28} height={28} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 2.5L14.94 8.46L21.52 9.42L16.76 14.05L17.88 20.6L12 17.5L6.12 20.6L7.24 14.05L2.48 9.42L9.06 8.46L12 2.5Z"
-        fill={filled ? tokens.colors.black : 'none'}
-        stroke={filled ? tokens.colors.black : tokens.colors.textMuted}
-        strokeWidth={1.8}
-        strokeLinejoin="round"
       />
     </Svg>
   );
@@ -163,10 +116,71 @@ function resolveMapDriverLocation(
   return interpolateDriverPosition(pickup, destination, ride.status);
 }
 
+function DriverRow({
+  driver,
+  onCall,
+  onChat,
+}: {
+  driver: NonNullable<RideDto['driver']>;
+  onCall: () => void;
+  onChat: () => void;
+}) {
+  return (
+    <View testID="driver-card" style={styles.driverRow}>
+      <View style={styles.driverIdentity}>
+        <Image
+          source={DRIVER_AVATAR}
+          style={styles.driverAvatar}
+          resizeMode="cover"
+        />
+        <View style={styles.driverTextCol}>
+          <Text style={styles.driverName} numberOfLines={1}>
+            {driver.full_name}
+          </Text>
+          <Text style={styles.driverMeta} numberOfLines={1}>
+            {driver.vehicle_make_model} · {driver.vehicle_color}
+          </Text>
+          <Text style={styles.driverMeta} numberOfLines={1}>
+            {driver.plate_number}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.contactRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Call ${driver.full_name}`}
+          onPress={onCall}
+          hitSlop={8}
+          style={({ pressed }) => [styles.contactBtn, pressed && styles.pressed]}
+        >
+          <Image
+            source={ICON_PHONE}
+            style={styles.contactIcon}
+            resizeMode="contain"
+          />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Message ${driver.full_name}`}
+          onPress={onChat}
+          hitSlop={8}
+          style={({ pressed }) => [styles.contactBtn, pressed && styles.pressed]}
+        >
+          <Image
+            source={ICON_CHAT}
+            style={styles.contactIcon}
+            resizeMode="contain"
+          />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export default function ActiveRideScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const toast = useToast();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id?: string | string[] }>();
@@ -184,6 +198,7 @@ export default function ActiveRideScreen() {
   const [isAdvancing, setIsAdvancing] = useState(false);
   const [isSimulatingCorider, setIsSimulatingCorider] = useState(false);
   const [inviteModalVisible, setInviteModalVisible] = useState(false);
+  const [dismissedSharePrompt, setDismissedSharePrompt] = useState(false);
   const [selectedShare, setSelectedShare] =
     useState<IncomingSharePreviewDto | null>(null);
   const [shareActionLoading, setShareActionLoading] = useState(false);
@@ -193,6 +208,8 @@ export default function ActiveRideScreen() {
   const [ratingError, setRatingError] = useState<string | null>(null);
   const [paymentSheetVisible, setPaymentSheetVisible] = useState(false);
   const [paidPayment, setPaidPayment] = useState<PaymentDto | null>(null);
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(296);
+
   const ratingInFlightRef = useRef(false);
   const cancelOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appStateRef = useRef(AppState.currentState);
@@ -205,6 +222,7 @@ export default function ActiveRideScreen() {
     setRatingError(null);
     setPaymentSheetVisible(false);
     setPaidPayment(null);
+    setDismissedSharePrompt(false);
   }, [rideId]);
 
   useEffect(() => {
@@ -260,6 +278,22 @@ export default function ActiveRideScreen() {
   rideStatusRef.current = ride?.status;
   refetchRef.current = refetch;
 
+  useEffect(() => {
+    if (!ride) return;
+    if (ride.status === 'driver_on_the_way') {
+      setCountdownSeconds(296); // 4:56 matching Figma 36:10645
+    } else if (ride.status === 'on_trip') {
+      setCountdownSeconds(776); // 12:56 matching Figma 36:13953
+    } else {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      setCountdownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [ride?.status, ride?.id]);
+
   const isShareRide = ride?.ride_type === 'gogo_share';
   const isRideActive = Boolean(
     ride && ACTIVE_POLLING_STATUSES.has(ride.status),
@@ -309,12 +343,19 @@ export default function ActiveRideScreen() {
     router.replace('/(app)' as never);
   };
 
+  const handleCallDriver = () => {
+    toast.show('Calling driver is unavailable in demo mode.', 'info');
+  };
+
+  const handleChatDriver = () => {
+    toast.show('Driver chat coming soon', 'info');
+  };
+
   const handleOpenCancelModal = () => {
     setCancelError(null);
     if (cancelOpenTimerRef.current) {
       clearTimeout(cancelOpenTimerRef.current);
     }
-    // Wait briefly so RideOptionsSheet Modal finishes dismissing on iOS before opening the next Modal.
     cancelOpenTimerRef.current = setTimeout(() => {
       cancelOpenTimerRef.current = null;
       setCancelModalVisible(true);
@@ -329,9 +370,7 @@ export default function ActiveRideScreen() {
   };
 
   const handleConfirmCancel = async () => {
-    if (!ride || isCancelling) {
-      return;
-    }
+    if (!ride || isCancelling) return;
 
     setIsCancelling(true);
     setCancelError(null);
@@ -443,9 +482,7 @@ export default function ActiveRideScreen() {
   };
 
   const handleAdvanceStage = async () => {
-    if (!ride || isAdvancing) {
-      return;
-    }
+    if (!ride || isAdvancing) return;
 
     setIsAdvancing(true);
     try {
@@ -467,8 +504,14 @@ export default function ActiveRideScreen() {
     }
   };
 
-  const handleSubmitRating = async () => {
-    if (!ride || selectedRating < 1 || ratingInFlightRef.current || isSubmittingRating) {
+  const handleSubmitRating = async (silent = false) => {
+    if (
+      !ride ||
+      selectedRating < 1 ||
+      ride.rating != null ||
+      ratingInFlightRef.current ||
+      isSubmittingRating
+    ) {
       return;
     }
 
@@ -491,17 +534,28 @@ export default function ActiveRideScreen() {
       );
       queryClient.setQueryData(['rides', rideId], updated);
       void queryClient.invalidateQueries({ queryKey: ['rides'] });
-      toast.show('Thanks for rating your trip!', 'success');
+      if (!silent) {
+        toast.show('Thanks for rating your trip!', 'success');
+      }
     } catch (err) {
-      const message =
-        err instanceof ApiClientError
-          ? err.message
-          : 'Could not submit rating. Please try again.';
-      setRatingError(message);
+      if (!silent) {
+        const message =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Could not submit rating. Please try again.';
+        setRatingError(message);
+      }
     } finally {
       ratingInFlightRef.current = false;
       setIsSubmittingRating(false);
     }
+  };
+
+  const handleProceedToPayment = () => {
+    if (ride && ride.rating == null && selectedRating > 0) {
+      void handleSubmitRating(true);
+    }
+    setPaymentSheetVisible(true);
   };
 
   const handlePaymentSuccess = (result: PayRideResponse) => {
@@ -569,495 +623,513 @@ export default function ActiveRideScreen() {
     return null;
   }
 
-  const copy = STATUS_COPY[ride.status];
   const canCancel = isOwner && CANCELLABLE_STATUSES.has(ride.status);
   const isTerminal =
     ride.status === 'finished' || ride.status === 'cancelled';
-  const progressIndex = getStageProgressIndex(ride.status);
-  const showDriverCard =
-    Boolean(ride.driver) &&
-    (ride.status === 'driver_on_the_way' ||
-      ride.status === 'arrived' ||
-      ride.status === 'on_trip');
-
   const isPaid = ride.payment_status === 'paid';
-  const finishedSheetMaxHeight = Math.max(360, Math.round(windowHeight * 0.66));
+  const etaMinutesDisplay = Math.max(1, Math.ceil(countdownSeconds / 60));
 
-  return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.screen}
-    >
-      <View style={styles.mapContainer}>
-        <RideMap
-          pickup={pickup}
-          destination={destination}
-          driverLocation={driverLocation}
-          status={ride.status}
-        />
+  // TRIP FINISHED — Full-screen white layout matching Figma 36:1569
+  if (ride.status === 'finished') {
+    const activeStarValue = ride.rating ?? selectedRating;
 
-        <View
-          pointerEvents="box-none"
-          style={[
-            styles.floatingTopBar,
-            { top: Math.max(insets.top + tokens.spacing.sm, tokens.spacing.lg) },
-          ]}
+    return (
+      <SafeAreaView style={styles.finishedSafeArea} testID="ride-finished-summary">
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.flex}
         >
-          <Pressable
-            testID="ride-back-home-button"
-            accessibilityRole="button"
-            accessibilityLabel="Back to home"
-            onPress={handleGoHome}
-            style={({ pressed }) => [
-              styles.floatingBackButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <BackArrowIcon />
-          </Pressable>
-
-          {__DEV__ && !isTerminal ? (
-            <Pressable
-              testID="dev-advance-stage-button"
-              accessibilityRole="button"
-              accessibilityLabel="Advance Stage"
-              disabled={isAdvancing || isCancelling}
-              onPress={() => void handleAdvanceStage()}
-              style={({ pressed }) => [
-                styles.devPill,
-                (isAdvancing || isCancelling) && styles.devPillDisabled,
-                pressed && !(isAdvancing || isCancelling) && styles.pressed,
-              ]}
-            >
-              {isAdvancing ? (
-                <ActivityIndicator size="small" color={tokens.colors.white} />
-              ) : (
-                <Text style={styles.devPillText}>Advance Stage</Text>
-              )}
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-
-      <View
-        style={[
-          styles.sheetCard,
-          { paddingBottom: Math.max(insets.bottom + tokens.spacing.md, tokens.spacing.xl) },
-        ]}
-      >
-        <View style={styles.sheetHandle} />
-
-        {ride.status === 'finished' ? (
           <ScrollView
-            testID="ride-finished-summary"
-            style={{ maxHeight: finishedSheetMaxHeight }}
-            contentContainerStyle={styles.finishedContainer}
+            contentContainerStyle={styles.finishedScrollContent}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            <TripCompleteArt width={56} height={56} />
-            <Text testID="finished-arrival-title" style={styles.finishedTitle}>
-              You have arrived {ride.destination_address}.
-            </Text>
-            <Text style={styles.statusSubtitleCenter}>
-              {ride.distance_km.toFixed(1)} km trip ·{' '}
-              {formatNaira(ride.final_fare_kobo)}
-            </Text>
-
-            {isOwner ? (
-              <Card
-                variant="outlined"
-                padding={tokens.spacing.md}
-                style={styles.ratingCard}
-              >
-                {ride.rating != null ? (
-                <View testID="rating-submitted-view" style={styles.ratingSubmitted}>
-                  <Text style={styles.ratingPrompt}>Thanks for rating your trip</Text>
-                  <View style={styles.starsRow}>
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <View key={star} style={styles.starStatic}>
-                        <StarIcon filled={star <= (ride.rating ?? 0)} />
-                      </View>
-                    ))}
-                  </View>
-                  {ride.rating_comment ? (
-                    <Text style={styles.ratingCommentSaved}>
-                      &ldquo;{ride.rating_comment}&rdquo;
-                    </Text>
-                  ) : null}
-                </View>
-              ) : (
-                <View testID="rating-form-view" style={styles.ratingForm}>
-                  <Text style={styles.ratingPrompt}>How was your trip?</Text>
-                  <View style={styles.starsRow}>
-                    {[1, 2, 3, 4, 5].map((star) => {
-                      const active = star <= selectedRating;
-                      return (
-                        <Pressable
-                          key={star}
-                          testID={`rating-star-${star}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
-                          accessibilityState={{ selected: active }}
-                          disabled={isSubmittingRating}
-                          onPress={() => {
-                            setSelectedRating(star);
-                            if (ratingError) {
-                              setRatingError(null);
-                            }
-                          }}
-                          hitSlop={6}
-                          style={({ pressed }) => [
-                            styles.starButton,
-                            pressed && !isSubmittingRating && styles.pressed,
-                          ]}
-                        >
-                          <StarIcon filled={active} />
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  <TextInput
-                    testID="rating-comment-input"
-                    value={ratingComment}
-                    onChangeText={setRatingComment}
-                    placeholder="Add a comment (optional)"
-                    placeholderTextColor={tokens.colors.textMuted}
-                    editable={!isSubmittingRating}
-                    maxLength={300}
-                    style={styles.commentInput}
-                  />
-
-                  {ratingError ? (
-                    <View
-                      testID="rating-error-banner"
-                      accessibilityRole="alert"
-                      style={styles.errorBanner}
-                    >
-                      <Text style={styles.errorBannerText}>{ratingError}</Text>
-                    </View>
-                  ) : null}
-
-                    <Button
-                      testID="submit-rating-button"
-                      title="Submit Rating"
-                      variant="secondary"
-                      loading={isSubmittingRating}
-                      disabled={selectedRating === 0 || isSubmittingRating}
-                      onPress={() => void handleSubmitRating()}
-                      style={styles.fullButton}
-                    />
-                  </View>
-                )}
-              </Card>
+            {ride.driver ? (
+              <DriverRow
+                driver={ride.driver}
+                onCall={handleCallDriver}
+                onChat={handleChatDriver}
+              />
             ) : null}
 
-            <Card
-              variant="surface"
-              padding={tokens.spacing.md}
-              style={styles.summaryCard}
-            >
-              <View style={styles.routeRow}>
-                <View style={styles.routePins}>
-                  <View style={styles.pickupDot} />
-                  <View style={styles.routeConnector} />
-                  <View style={styles.destinationSquare} />
-                </View>
-                <View style={styles.routeAddresses}>
-                  <Text style={styles.routeAddress} numberOfLines={1}>
-                    {ride.pickup_address}
-                  </Text>
-                  <Text style={styles.routeAddress} numberOfLines={1}>
-                    {ride.destination_address}
-                  </Text>
-                </View>
+            <Text testID="finished-arrival-title" style={styles.finishedHeroTitle}>
+              {`You have arrived\n${ride.destination_address}.`}
+            </Text>
+
+            <View style={styles.finishedDetailsList}>
+              <View style={styles.detailBlock}>
+                <Text style={styles.detailLabel}>Pick up Location:</Text>
+                <Text style={styles.detailValue}>{ride.pickup_address}</Text>
               </View>
 
-              <View style={styles.summaryDivider} />
-
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Total fare</Text>
-                <View style={styles.fareRightAlign}>
-                  {ride.discount_kobo > 0 ? (
-                    <Text style={styles.discountBadgeText}>
-                      25% share discount (−{formatNaira(ride.discount_kobo)})
-                    </Text>
-                  ) : null}
-                  <Text testID="finished-fare-value" style={styles.summaryFare}>
-                    {formatNaira(ride.final_fare_kobo)}
-                  </Text>
-                </View>
+              <View style={styles.detailBlock}>
+                <Text style={styles.detailLabel}>Destination:</Text>
+                <Text style={styles.detailValue}>{ride.destination_address}</Text>
               </View>
 
-              {ride.driver ? (
-                <>
-                  <View style={styles.summaryDivider} />
-                  <View style={styles.finishedDriverRow}>
-                    <DriverAvatarArt width={36} height={36} />
-                    <View style={styles.driverTextCol}>
-                      <Text style={styles.finishedDriverName}>
-                        {ride.driver.full_name}
+              <View style={styles.detailBlock}>
+                <Text style={styles.detailLabel}>Fee:</Text>
+                <Text testID="finished-fare-value" style={styles.detailValue}>
+                  {formatNaira(ride.final_fare_kobo)}
+                </Text>
+                {ride.discount_kobo > 0 ? (
+                  <Text style={styles.discountNote}>
+                    25% share discount applied (−{formatNaira(ride.discount_kobo)})
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+
+            {isOwner ? (
+              <View style={styles.ratingSection}>
+                <Text style={styles.ratingPrompt}>
+                  {ride.rating != null
+                    ? 'Thanks for rating your trip'
+                    : 'How was your trip?'}
+                </Text>
+
+                <View
+                  testID={
+                    ride.rating != null
+                      ? 'rating-submitted-view'
+                      : 'rating-form-view'
+                  }
+                  style={styles.starsRow}
+                >
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const active = star <= activeStarValue;
+                    return (
+                      <Pressable
+                        key={star}
+                        testID={`rating-star-${star}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
+                        accessibilityState={{ selected: active }}
+                        disabled={ride.rating != null || isSubmittingRating}
+                        onPress={() => {
+                          setSelectedRating(star);
+                          if (ratingError) setRatingError(null);
+                        }}
+                        hitSlop={4}
+                        style={({ pressed }) => [
+                          pressed && ride.rating == null && styles.pressed,
+                        ]}
+                      >
+                        <FigmaStarIcon filled={active} />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {ride.rating == null && selectedRating > 0 ? (
+                  <View style={styles.ratingExtraWrap}>
+                    <TextInput
+                      testID="rating-comment-input"
+                      value={ratingComment}
+                      onChangeText={setRatingComment}
+                      placeholder="Add a comment (optional)"
+                      placeholderTextColor="#9B9B9B"
+                      editable={!isSubmittingRating}
+                      maxLength={300}
+                      style={styles.commentInput}
+                    />
+                    {ratingError ? (
+                      <Text
+                        testID="rating-error-banner"
+                        accessibilityRole="alert"
+                        style={styles.ratingErrorText}
+                      >
+                        {ratingError}
                       </Text>
-                      <Text style={styles.driverVehicle}>
-                        {ride.driver.vehicle_color}{' '}
-                        {ride.driver.vehicle_make_model} ·{' '}
-                        {ride.driver.plate_number}
+                    ) : null}
+                    <Pressable
+                      testID="submit-rating-button"
+                      accessibilityRole="button"
+                      disabled={isSubmittingRating}
+                      onPress={() => void handleSubmitRating(false)}
+                      style={({ pressed }) => [
+                        styles.submitRatingBtn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.submitRatingText}>
+                        {isSubmittingRating ? 'Submitting...' : 'Submit Rating'}
                       </Text>
-                    </View>
-                    <View style={styles.ratingChip}>
-                      <Text style={styles.ratingText}>
-                        ★ {ride.driver.rating.toFixed(1)}
-                      </Text>
-                    </View>
+                    </Pressable>
                   </View>
-                </>
-              ) : null}
-            </Card>
+                ) : ride.rating_comment ? (
+                  <Text style={styles.savedComment}>
+                    &ldquo;{ride.rating_comment}&rdquo;
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
 
             {isPaid ? (
-              <Card
-                testID="ride-paid-receipt"
-                variant="outlined"
-                padding={tokens.spacing.md}
-                style={styles.paidReceiptCard}
-              >
-                <View style={styles.summaryRow}>
-                  <Text style={styles.paidTitle}>Payment Complete</Text>
+              <View testID="ride-paid-receipt" style={styles.paidReceiptBox}>
+                <View style={styles.paidReceiptRow}>
+                  <Text style={styles.paidReceiptTitle}>Payment Complete</Text>
                   <View style={styles.paidPill}>
                     <Text style={styles.paidPillText}>Paid</Text>
                   </View>
                 </View>
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryMeta}>Amount paid</Text>
-                  <Text style={styles.paidAmount}>
-                    {formatNaira(paidPayment?.amount_kobo ?? ride.final_fare_kobo)}
+                <View style={styles.paidReceiptRow}>
+                  <Text style={styles.paidReceiptMeta}>Amount paid</Text>
+                  <Text style={styles.paidReceiptValue}>
+                    {formatNaira(
+                      paidPayment?.amount_kobo ?? ride.final_fare_kobo,
+                    )}
                   </Text>
                 </View>
                 {paidPayment ? (
                   <>
-                    <View style={styles.summaryRow}>
-                      <Text style={styles.summaryMeta}>Method</Text>
-                      <Text style={styles.paidMetaValue}>
+                    <View style={styles.paidReceiptRow}>
+                      <Text style={styles.paidReceiptMeta}>Method</Text>
+                      <Text style={styles.paidReceiptValue}>
                         {getPaymentMethodLabel(paidPayment.method)}
                       </Text>
                     </View>
-                    <View style={styles.summaryRow}>
-                      <Text style={styles.summaryMeta}>Reference</Text>
-                      <Text style={styles.paidMetaValue}>
+                    <View style={styles.paidReceiptRow}>
+                      <Text style={styles.paidReceiptMeta}>Reference</Text>
+                      <Text style={styles.paidReceiptValue}>
                         {paidPayment.reference}
                       </Text>
                     </View>
                   </>
                 ) : null}
-              </Card>
-            ) : isOwner ? (
-              <Button
-                testID="proceed-to-payment-button"
-                title="Proceed to Payment"
-                onPress={() => setPaymentSheetVisible(true)}
-                style={styles.fullButton}
-              />
+              </View>
             ) : null}
-
-            <Button
-              testID="finished-back-home-button"
-              title="Back to Home"
-              variant={isPaid ? 'primary' : 'secondary'}
-              onPress={handleGoHome}
-              style={styles.fullButton}
-            />
           </ScrollView>
-        ) : ride.status === 'cancelled' ? (
-          <View testID="ride-cancelled-summary" style={styles.cancelledContainer}>
-            <Text style={styles.statusTitle}>{copy.title}</Text>
-            <Text style={styles.statusSubtitle}>{copy.subtitle}</Text>
 
-            <View style={styles.routeBox}>
-              <Text style={styles.routeLabel}>Route</Text>
-              <Text style={styles.routeAddress} numberOfLines={1}>
-                {ride.pickup_address}
-              </Text>
-              <Text style={styles.routeArrow}>↓</Text>
-              <Text style={styles.routeAddress} numberOfLines={1}>
-                {ride.destination_address}
-              </Text>
-            </View>
-
-            <View style={styles.cancelledActions}>
-              <Button
-                title="Book Another Ride"
-                onPress={() => router.replace('/(app)/book/pickup' as never)}
-                style={styles.fullButton}
-              />
-              <Button
-                title="Back to Home"
-                variant="secondary"
+          <View
+            style={[
+              styles.finishedFooter,
+              { paddingBottom: Math.max(insets.bottom + 20, 28) },
+            ]}
+          >
+            {!isPaid && isOwner ? (
+              <>
+                <Pressable
+                  testID="proceed-to-payment-button"
+                  accessibilityRole="button"
+                  accessibilityLabel="Proceed to Payment"
+                  onPress={handleProceedToPayment}
+                  style={({ pressed }) => [
+                    styles.blackPillBtn,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.blackPillText}>Proceed to Payment</Text>
+                </Pressable>
+                <Pressable
+                  testID="finished-back-home-button"
+                  accessibilityRole="button"
+                  onPress={handleGoHome}
+                  style={({ pressed }) => [
+                    styles.backHomeLinkWrap,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.backHomeLinkText}>Back to Home</Text>
+                </Pressable>
+              </>
+            ) : (
+              <Pressable
+                testID="finished-back-home-button"
+                accessibilityRole="button"
                 onPress={handleGoHome}
-                style={styles.fullButton}
-              />
+                style={({ pressed }) => [
+                  styles.blackPillBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.blackPillText}>Back to Home</Text>
+              </Pressable>
+            )}
+          </View>
+        </KeyboardAvoidingView>
+
+        <PaymentMethodSheet
+          visible={paymentSheetVisible}
+          onClose={() => setPaymentSheetVisible(false)}
+          ride={ride}
+          onPaymentSuccess={handlePaymentSuccess}
+          onAlreadyPaid={() => void refetch()}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  // CANCELLED STATE
+  if (ride.status === 'cancelled') {
+    return (
+      <SafeAreaView style={styles.finishedSafeArea} testID="ride-cancelled-summary">
+        <View style={styles.cancelledContent}>
+          <Text style={styles.cancelledTitle}>Ride Cancelled.</Text>
+          <Text style={styles.cancelledSubtitle}>
+            This ride was cancelled. Ready for another trip whenever you are.
+          </Text>
+
+          <View style={styles.finishedDetailsList}>
+            <View style={styles.detailBlock}>
+              <Text style={styles.detailLabel}>Pick up Location:</Text>
+              <Text style={styles.detailValue}>{ride.pickup_address}</Text>
+            </View>
+            <View style={styles.detailBlock}>
+              <Text style={styles.detailLabel}>Destination:</Text>
+              <Text style={styles.detailValue}>{ride.destination_address}</Text>
             </View>
           </View>
-        ) : (
-          <View style={styles.activeContainer}>
-            <View style={styles.progressBarRow}>
-              {STAGE_STEPS.map((step, index) => (
-                <View
-                  key={step}
-                  style={[
-                    styles.progressSegment,
-                    index <= progressIndex && styles.progressSegmentActive,
-                  ]}
-                />
-              ))}
-            </View>
+        </View>
 
-            <View style={styles.statusHeader}>
-              {ride.status === 'searching' ? (
-                <ActivityIndicator
-                  size="small"
-                  color={tokens.colors.black}
-                  style={styles.searchingSpinner}
-                />
-              ) : (
-                <View
-                  style={[
-                    styles.liveDot,
-                    ride.status === 'arrived' && styles.arrivedDot,
-                  ]}
-                />
-              )}
-              <View style={styles.statusTextCol}>
-                <Text testID="ride-status-title" style={styles.statusTitle}>
-                  {copy.title}
-                </Text>
-                <Text style={styles.statusSubtitle}>{copy.subtitle}</Text>
-              </View>
-            </View>
+        <View
+          style={[
+            styles.finishedFooter,
+            { paddingBottom: Math.max(insets.bottom + 20, 28) },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.replace('/(app)/book/pickup' as never)}
+            style={({ pressed }) => [
+              styles.blackPillBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.blackPillText}>Book Another Ride</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={handleGoHome}
+            style={({ pressed }) => [
+              styles.whitePillBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.whitePillText}>Back to Home</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
-            {showDriverCard && ride.driver ? (
-              <Card
-                testID="driver-card"
-                variant="outlined"
-                padding={tokens.spacing.md}
-                style={styles.driverCard}
-              >
-                <View style={styles.driverRow}>
-                  <DriverAvatarArt width={48} height={48} />
-                  <View style={styles.driverTextCol}>
-                    <View style={styles.driverNameRow}>
-                      <Text style={styles.driverName} numberOfLines={1}>
-                        {ride.driver.full_name}
-                      </Text>
-                      <View style={styles.ratingChip}>
-                        <Text style={styles.ratingText}>
-                          ★ {ride.driver.rating.toFixed(1)}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.driverVehicle} numberOfLines={1}>
-                      {ride.driver.vehicle_make_model} · {ride.driver.vehicle_color}
-                    </Text>
-                  </View>
-                  <View style={styles.plateBadge}>
-                    <Text style={styles.plateText}>
-                      {ride.driver.plate_number}
-                    </Text>
-                  </View>
-                </View>
-              </Card>
-            ) : null}
+  // ACTIVE STAGES — Full-screen map with white fade gradient (Figma 36:7177 / 36:10645 / 36:12657 / 36:13953)
+  const topOffset = Math.max(insets.top + 12, 24);
+  const showDriverDetails =
+    Boolean(ride.driver) &&
+    (ride.status === 'driver_on_the_way' ||
+      ride.status === 'arrived' ||
+      ride.status === 'on_trip');
 
-            <Card
-              variant="surface"
-              padding={tokens.spacing.md}
-              style={styles.routeCard}
+  return (
+    <View style={styles.screen}>
+      <View style={StyleSheet.absoluteFill}>
+        <RideMap
+          pickup={pickup}
+          destination={destination}
+          driverLocation={driverLocation}
+          status={ride.status}
+          hideLegend
+        />
+        <MapFadeOverlay fadeStart="48%" fadeEnd="62%" topOpacity={0.2} endOpacity={1} />
+      </View>
+
+      <View
+        pointerEvents="box-none"
+        style={[styles.topOverlay, { top: topOffset }]}
+      >
+        <FloatingRouteCard
+          pickupAddress={ride.pickup_address}
+          destinationAddress={ride.destination_address}
+          onBackPress={handleGoHome}
+          backTestID="ride-back-home-button"
+        />
+
+        {__DEV__ && !isTerminal ? (
+          <Pressable
+            testID="dev-advance-stage-button"
+            accessibilityRole="button"
+            accessibilityLabel="Advance Stage"
+            disabled={isAdvancing || isCancelling}
+            onPress={() => void handleAdvanceStage()}
+            style={({ pressed }) => [
+              styles.devPill,
+              (isAdvancing || isCancelling) && styles.devPillDisabled,
+              pressed && !(isAdvancing || isCancelling) && styles.pressed,
+            ]}
+          >
+            {isAdvancing ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.devPillText}>Advance Stage</Text>
+            )}
+          </Pressable>
+        ) : null}
+      </View>
+
+      {ride.status === 'driver_on_the_way' ? (
+        <View pointerEvents="none" style={styles.etaPillBadge}>
+          <Text style={styles.etaPillText}>{etaMinutesDisplay} min</Text>
+        </View>
+      ) : ride.status === 'on_trip' ? (
+        <View pointerEvents="none" style={styles.etaCircleBadge}>
+          <Text style={styles.etaCircleNum}>{etaMinutesDisplay}</Text>
+          <Text style={styles.etaCircleUnit}>min</Text>
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          styles.activeBottomSection,
+          { paddingBottom: Math.max(insets.bottom + 18, 24) },
+        ]}
+      >
+        {ride.status === 'searching' ? (
+          <>
+            <Text testID="ride-status-title" style={styles.searchingHeadline}>
+              {'Searching for\na nearby car...'}
+            </Text>
+
+            <Pressable
+              testID="cancel-request-button"
+              accessibilityRole="button"
+              accessibilityLabel="Cancel Request"
+              disabled={isCancelling}
+              onPress={() => {
+                setCancelError(null);
+                setCancelModalVisible(true);
+              }}
+              style={({ pressed }) => [
+                styles.whitePillBtn,
+                styles.searchingBtnSpacing,
+                pressed && styles.pressed,
+              ]}
             >
-              <View style={styles.routeRow}>
-                <View style={styles.routePins}>
-                  <View style={styles.pickupDot} />
-                  <View style={styles.routeConnector} />
-                  <View style={styles.destinationSquare} />
-                </View>
-                <View style={styles.routeAddresses}>
-                  <Text style={styles.routeAddress} numberOfLines={1}>
-                    {ride.pickup_address}
-                  </Text>
-                  <Text style={styles.routeAddress} numberOfLines={1}>
-                    {ride.destination_address}
-                  </Text>
-                </View>
-                <View style={styles.fareColumn}>
-                  <Text testID="active-ride-fare" style={styles.fareValue}>
-                    {formatNaira(ride.final_fare_kobo)}
-                  </Text>
-                  {ride.discount_kobo > 0 ? (
-                    <Text testID="active-ride-discount" style={styles.discountText}>
-                      −{formatNaira(ride.discount_kobo)}
-                    </Text>
-                  ) : null}
-                  <Text style={styles.fareMeta}>
-                    {ride.distance_km.toFixed(1)} km
-                  </Text>
-                </View>
-              </View>
-            </Card>
-
-            {isShareRide && incomingForThisRide ? (
-              <IncomingShareBanner
-                share={incomingForThisRide}
-                disabled={shareActionLoading}
-                onViewMore={() => setSelectedShare(incomingForThisRide)}
-                onAccept={() =>
-                  void handleAcceptShare(incomingForThisRide.share_id)
-                }
-                onDecline={() =>
-                  void handleDeclineShare(incomingForThisRide.share_id)
-                }
-              />
-            ) : null}
-
-            {isShareRide && acceptedShare ? (
-              <View testID="accepted-corider-card" style={styles.coriderCard}>
-                <Text style={styles.coriderTitle}>
-                  Sharing with {acceptedShare.other_rider_first_name} ★{' '}
-                  {acceptedShare.other_rider_rating.toFixed(1)}
-                </Text>
-                <Text style={styles.coriderSubtitle}>
-                  25% co-rider discount applied
-                </Text>
-              </View>
-            ) : isShareRide && isOwner && !incomingForThisRide ? (
-              <View style={styles.shareActionsRow}>
-                <Button
-                  testID="invite-corider-button"
-                  title="Invite Co-Rider"
-                  variant="secondary"
-                  onPress={() => setInviteModalVisible(true)}
-                  style={styles.shareActionBtn}
-                />
-                {__DEV__ ? (
-                  <Button
-                    testID="simulate-corider-button"
-                    title="Simulate Co-Rider"
-                    loading={isSimulatingCorider}
-                    disabled={isSimulatingCorider}
-                    onPress={() => void handleSimulateCorider()}
-                    style={styles.shareActionBtn}
-                  />
-                ) : null}
-              </View>
-            ) : null}
-
-            <Button
+              <Text style={styles.whitePillText}>Cancel Request</Text>
+            </Pressable>
+          </>
+        ) : ride.status === 'scheduled' ? (
+          <>
+            <Text testID="ride-status-title" style={styles.searchingHeadline}>
+              {'Your ride is\nscheduled.'}
+            </Text>
+            <Pressable
               testID="view-ride-options-button"
-              title="View Ride Options"
-              variant="secondary"
+              accessibilityRole="button"
               disabled={isCancelling}
               onPress={() => setOptionsVisible(true)}
-              style={styles.fullButton}
-            />
-          </View>
+              style={({ pressed }) => [
+                styles.whitePillBtn,
+                styles.optionsBtnSpacing,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.whitePillText}>View Ride Options</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            {isShareRide && incomingForThisRide ? (
+              <View style={styles.shareBannerWrap}>
+                <IncomingShareBanner
+                  share={incomingForThisRide}
+                  disabled={shareActionLoading}
+                  onViewMore={() => setSelectedShare(incomingForThisRide)}
+                  onAccept={() =>
+                    void handleAcceptShare(incomingForThisRide.share_id)
+                  }
+                  onDecline={() =>
+                    void handleDeclineShare(incomingForThisRide.share_id)
+                  }
+                />
+              </View>
+            ) : isShareRide && acceptedShare ? (
+              <View testID="accepted-corider-card" style={styles.acceptedSharePill}>
+                <Text style={styles.acceptedShareText}>
+                  Sharing with {acceptedShare.other_rider_first_name} ★{' '}
+                  {acceptedShare.other_rider_rating.toFixed(1)} · 25% off
+                </Text>
+              </View>
+            ) : isShareRide && isOwner && !dismissedSharePrompt ? (
+              <View style={styles.sharePromptBanner}>
+                <Pressable
+                  testID="invite-corider-button"
+                  accessibilityRole="button"
+                  onPress={() => setInviteModalVisible(true)}
+                  style={styles.sharePromptTap}
+                >
+                  <Text style={styles.sharePromptText}>
+                    Would you like to share this ride?
+                  </Text>
+                </Pressable>
+                {__DEV__ ? (
+                  <Pressable
+                    testID="simulate-corider-button"
+                    accessibilityRole="button"
+                    disabled={isSimulatingCorider}
+                    onPress={() => void handleSimulateCorider()}
+                    style={styles.simulateChip}
+                  >
+                    <Text style={styles.simulateChipText}>
+                      {isSimulatingCorider ? '...' : 'Simulate'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss share prompt"
+                  onPress={() => setDismissedSharePrompt(true)}
+                  hitSlop={10}
+                >
+                  <Text style={styles.sharePromptClose}>×</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {showDriverDetails && ride.driver ? (
+              <DriverRow
+                driver={ride.driver}
+                onCall={handleCallDriver}
+                onChat={handleChatDriver}
+              />
+            ) : null}
+
+            {ride.status === 'driver_on_the_way' ? (
+              <Text testID="ride-status-title" style={styles.statusHeadline}>
+                {'Your driver will be\nhere in '}
+                <Text style={styles.statusTimerBold}>
+                  {formatCountdown(countdownSeconds)}.
+                </Text>
+              </Text>
+            ) : ride.status === 'arrived' ? (
+              <Text testID="ride-status-title" style={styles.statusHeadline}>
+                {'Your driver has\narrived.'}
+              </Text>
+            ) : (
+              <Text testID="ride-status-title" style={styles.statusHeadline}>
+                {'You will arrive at your\ndestination in '}
+                <Text style={styles.statusTimerBold}>
+                  {formatCountdown(countdownSeconds)}
+                </Text>
+                {'.'}
+              </Text>
+            )}
+
+            <Pressable
+              testID="view-ride-options-button"
+              accessibilityRole="button"
+              accessibilityLabel="View Ride Options"
+              disabled={isCancelling}
+              onPress={() => setOptionsVisible(true)}
+              style={({ pressed }) => [
+                styles.whitePillBtn,
+                styles.optionsBtnSpacing,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.whitePillText}>View Ride Options</Text>
+            </Pressable>
+          </>
         )}
       </View>
 
@@ -1078,14 +1150,6 @@ export default function ActiveRideScreen() {
         error={cancelError}
       />
 
-      <PaymentMethodSheet
-        visible={paymentSheetVisible}
-        onClose={() => setPaymentSheetVisible(false)}
-        ride={ride}
-        onPaymentSuccess={handlePaymentSuccess}
-        onAlreadyPaid={() => void refetch()}
-      />
-
       <ShareRequestCard
         visible={Boolean(selectedShare)}
         share={selectedShare}
@@ -1103,474 +1167,437 @@ export default function ActiveRideScreen() {
           void refetchRideShares();
         }}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: tokens.colors.white,
+    backgroundColor: '#FFFFFF',
+  },
+  flex: {
+    flex: 1,
   },
   stateSafeArea: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: tokens.colors.white,
-    paddingHorizontal: tokens.spacing.xl,
-    gap: tokens.spacing.md,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 24,
+    gap: 16,
   },
   stateButton: {
     minWidth: 180,
   },
-  mapContainer: {
-    flex: 1,
-    position: 'relative',
+  pressed: {
+    opacity: 0.65,
   },
-  floatingTopBar: {
+  topOverlay: {
     position: 'absolute',
-    left: tokens.spacing.lg,
-    right: tokens.spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  floatingBackButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: tokens.colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: tokens.colors.border,
-    shadowColor: tokens.colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    elevation: 4,
+    left: 24,
+    right: 24,
   },
   devPill: {
-    minHeight: 34,
-    paddingHorizontal: tokens.spacing.md,
-    borderRadius: tokens.radii.pill,
-    backgroundColor: tokens.colors.black,
+    alignSelf: 'flex-end',
+    marginTop: 8,
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 42,
+    backgroundColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: tokens.colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 4,
   },
   devPillDisabled: {
     opacity: 0.6,
   },
   devPillText: {
     fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.white,
-  },
-  fareRightAlign: {
-    alignItems: 'flex-end',
-    gap: 2,
-  },
-  discountBadgeText: {
-    fontFamily: tokens.fonts.semibold,
     fontSize: 12,
-    color: tokens.colors.success,
+    lineHeight: 16,
+    color: '#FFFFFF',
   },
-  discountText: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: 12,
-    color: tokens.colors.success,
+  etaPillBadge: {
+    position: 'absolute',
+    right: 36,
+    top: '30%',
+    backgroundColor: '#000000',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 48,
   },
-  coriderCard: {
-    backgroundColor: tokens.colors.successSurface,
-    borderRadius: tokens.radii.md,
-    paddingHorizontal: tokens.spacing.md,
-    paddingVertical: tokens.spacing.sm + 2,
-    gap: 2,
+  etaPillText: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: 13,
+    lineHeight: 17,
+    color: '#FFFFFF',
   },
-  coriderTitle: {
-    fontFamily: tokens.fonts.semibold,
+  etaCircleBadge: {
+    position: 'absolute',
+    right: 32,
+    top: '21%',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  etaCircleNum: {
+    fontFamily: tokens.fonts.bold,
     fontSize: 14,
-    color: tokens.colors.success,
+    lineHeight: 16,
+    color: '#FFFFFF',
   },
-  coriderSubtitle: {
+  etaCircleUnit: {
     fontFamily: tokens.fonts.regular,
-    fontSize: 12,
-    color: tokens.colors.success,
+    fontSize: 10,
+    lineHeight: 12,
+    color: '#FFFFFF',
   },
-  shareActionsRow: {
+  activeBottomSection: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 24,
+  },
+  searchingHeadline: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.64,
+    color: '#000000',
+  },
+  searchingBtnSpacing: {
+    marginTop: 32,
+  },
+  shareBannerWrap: {
+    marginBottom: 16,
+  },
+  acceptedSharePill: {
+    marginBottom: 16,
+    backgroundColor: '#000000',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  acceptedShareText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#FFFFFF',
+  },
+  sharePromptBanner: {
+    marginBottom: 18,
+    backgroundColor: '#000000',
+    borderRadius: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
   },
-  shareActionBtn: {
+  sharePromptTap: {
     flex: 1,
+  },
+  sharePromptText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#FFFFFF',
+  },
+  simulateChip: {
     paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+    backgroundColor: '#2B2B2B',
   },
-  pressed: {
-    opacity: 0.78,
+  simulateChipText: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 11,
+    lineHeight: 14,
+    color: '#FFFFFF',
   },
-  sheetCard: {
-    backgroundColor: tokens.colors.white,
-    borderTopLeftRadius: tokens.radii.sheet,
-    borderTopRightRadius: tokens.radii.sheet,
-    paddingHorizontal: tokens.spacing.xl,
-    paddingTop: tokens.spacing.md,
-    borderTopWidth: 1,
-    borderColor: tokens.colors.border,
-    shadowColor: tokens.colors.black,
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  sheetHandle: {
-    alignSelf: 'center',
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: tokens.colors.border,
-    marginBottom: tokens.spacing.md,
-  },
-  activeContainer: {
-    gap: tokens.spacing.md,
-  },
-  progressBarRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  progressSegment: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: tokens.colors.border,
-  },
-  progressSegmentActive: {
-    backgroundColor: tokens.colors.black,
-  },
-  statusHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: tokens.spacing.md,
-  },
-  searchingSpinner: {
-    marginTop: 4,
-  },
-  liveDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: tokens.colors.black,
-    marginTop: 7,
-  },
-  arrivedDot: {
-    backgroundColor: tokens.colors.success,
-  },
-  statusTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  statusTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h2.fontSize,
-    lineHeight: tokens.typography.h2.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  statusSubtitle: {
+  sharePromptClose: {
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  statusSubtitleCenter: {
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textSecondary,
-    textAlign: 'center',
-  },
-  driverCard: {
-    backgroundColor: tokens.colors.white,
+    fontSize: 22,
+    lineHeight: 22,
+    color: '#FFFFFF',
+    paddingHorizontal: 2,
   },
   driverRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: tokens.spacing.md,
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  driverIdentity: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  driverAvatar: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    backgroundColor: '#EEEEEE',
   },
   driverTextCol: {
     flex: 1,
-    gap: 2,
-  },
-  driverNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacing.sm,
+    gap: 4,
   },
   driverName: {
-    flexShrink: 1,
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  ratingChip: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: tokens.radii.sm,
-    backgroundColor: tokens.colors.surface,
-  },
-  ratingText: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.small.fontSize,
-    color: tokens.colors.textPrimary,
-  },
-  driverVehicle: {
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#000000',
   },
-  plateBadge: {
-    paddingHorizontal: tokens.spacing.sm,
-    paddingVertical: 6,
-    borderRadius: tokens.radii.sm,
-    backgroundColor: tokens.colors.surface,
-    borderWidth: 1,
-    borderColor: tokens.colors.border,
+  driverMeta: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#8E8E8E',
   },
-  plateText: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.small.fontSize,
-    color: tokens.colors.textPrimary,
-    letterSpacing: 0.4,
-  },
-  routeCard: {
-    borderRadius: tokens.radii.md,
-  },
-  routeRow: {
+  contactRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: tokens.spacing.md,
+    gap: 16,
   },
-  routePins: {
-    alignItems: 'center',
-    height: 36,
-    justifyContent: 'space-between',
-    paddingVertical: 3,
-  },
-  pickupDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: tokens.colors.black,
-  },
-  routeConnector: {
-    width: 1.5,
-    flex: 1,
-    backgroundColor: tokens.colors.border,
-    marginVertical: 2,
-  },
-  destinationSquare: {
-    width: 8,
-    height: 8,
-    borderRadius: 2,
-    backgroundColor: tokens.colors.textPrimary,
-  },
-  routeAddresses: {
-    flex: 1,
-    gap: tokens.spacing.sm,
-  },
-  routeAddress: {
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  fareColumn: {
-    alignItems: 'flex-end',
-    gap: 2,
-  },
-  fareValue: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
-  },
-  fareMeta: {
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.small.fontSize,
-    color: tokens.colors.textSecondary,
-  },
-  finishedContainer: {
-    alignItems: 'center',
-    gap: tokens.spacing.md,
-    paddingBottom: tokens.spacing.xs,
-  },
-  finishedTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h2.fontSize,
-    lineHeight: tokens.typography.h2.lineHeight,
-    color: tokens.colors.textPrimary,
-    textAlign: 'center',
-  },
-  ratingCard: {
-    width: '100%',
-  },
-  ratingForm: {
-    gap: tokens.spacing.md,
-    alignItems: 'center',
-  },
-  ratingSubmitted: {
-    gap: tokens.spacing.sm,
-    alignItems: 'center',
-  },
-  ratingPrompt: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  starsRow: {
-    flexDirection: 'row',
+  contactBtn: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: tokens.spacing.sm,
   },
-  starButton: {
-    padding: tokens.spacing.xs,
+  contactIcon: {
+    width: 32,
+    height: 32,
   },
-  starStatic: {
-    padding: 2,
+  statusHeadline: {
+    marginTop: 26,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.64,
+    color: '#5A5A5A',
+  },
+  statusTimerBold: {
+    fontFamily: tokens.fonts.bold,
+    color: '#000000',
+  },
+  optionsBtnSpacing: {
+    marginTop: 28,
+  },
+  whitePillBtn: {
+    width: '100%',
+    height: 48,
+    borderRadius: 42,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  whitePillText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#161616',
+  },
+  blackPillBtn: {
+    width: '100%',
+    height: 48,
+    borderRadius: 42,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blackPillText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#FFFFFF',
+  },
+  finishedSafeArea: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  finishedScrollContent: {
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    paddingBottom: 24,
+  },
+  finishedHeroTitle: {
+    marginTop: 38,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.64,
+    color: '#000000',
+  },
+  finishedDetailsList: {
+    marginTop: 32,
+    gap: 24,
+  },
+  detailBlock: {
+    gap: 8,
+  },
+  detailLabel: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#636363',
+  },
+  detailValue: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 22,
+    color: '#000000',
+  },
+  discountNote: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: tokens.colors.success,
+  },
+  ratingSection: {
+    marginTop: 36,
+  },
+  ratingPrompt: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#8E8E8E',
+  },
+  starsRow: {
+    marginTop: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  ratingExtraWrap: {
+    marginTop: 18,
+    gap: 10,
   },
   commentInput: {
-    width: '100%',
     minHeight: 44,
-    borderRadius: tokens.radii.md,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: tokens.colors.border,
-    backgroundColor: tokens.colors.surface,
-    paddingHorizontal: tokens.spacing.md,
-    paddingVertical: tokens.spacing.sm,
+    borderColor: '#EAEAEA',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textPrimary,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#000000',
   },
-  ratingCommentSaved: {
+  ratingErrorText: {
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textSecondary,
-    textAlign: 'center',
-  },
-  errorBanner: {
-    width: '100%',
-    paddingHorizontal: tokens.spacing.md,
-    paddingVertical: tokens.spacing.sm,
-    borderRadius: tokens.radii.sm,
-    backgroundColor: tokens.colors.errorSurface,
-    borderWidth: 1,
-    borderColor: tokens.colors.error,
-  },
-  errorBannerText: {
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.caption.fontSize,
+    fontSize: 13,
+    lineHeight: 18,
     color: tokens.colors.error,
   },
-  paidReceiptCard: {
-    width: '100%',
-    gap: tokens.spacing.sm,
+  submitRatingBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 42,
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+  },
+  submitRatingText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#161616',
+  },
+  savedComment: {
+    marginTop: 12,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#636363',
+  },
+  paidReceiptBox: {
+    marginTop: 28,
+    borderRadius: 16,
+    borderWidth: 1,
     borderColor: tokens.colors.success,
     backgroundColor: tokens.colors.successSurface,
+    padding: 16,
+    gap: 10,
   },
-  paidTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
+  paidReceiptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  paidReceiptTitle: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 15,
+    lineHeight: 20,
+    color: '#000000',
   },
   paidPill: {
-    paddingHorizontal: tokens.spacing.sm + 2,
+    paddingHorizontal: 10,
     paddingVertical: 3,
-    borderRadius: tokens.radii.pill,
+    borderRadius: 20,
     backgroundColor: tokens.colors.success,
   },
   paidPillText: {
     fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.small.fontSize,
-    color: tokens.colors.white,
-  },
-  paidAmount: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
-  },
-  paidMetaValue: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textPrimary,
-  },
-  summaryCard: {
-    width: '100%',
-    gap: tokens.spacing.sm,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  summaryLabel: {
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textSecondary,
-  },
-  summaryFare: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h2.fontSize,
-    color: tokens.colors.textPrimary,
-  },
-  summaryMeta: {
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textSecondary,
-  },
-  summaryDivider: {
-    height: 1,
-    backgroundColor: tokens.colors.border,
-  },
-  finishedDriverRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacing.md,
-  },
-  finishedDriverName: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
-  },
-  cancelledContainer: {
-    gap: tokens.spacing.md,
-  },
-  routeBox: {
-    backgroundColor: tokens.colors.surface,
-    borderRadius: tokens.radii.md,
-    padding: tokens.spacing.md,
-    gap: 2,
-  },
-  routeLabel: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.small.fontSize,
-    color: tokens.colors.textSecondary,
-    marginBottom: 2,
-  },
-  routeArrow: {
-    fontFamily: tokens.fonts.regular,
     fontSize: 12,
-    color: tokens.colors.textMuted,
+    lineHeight: 16,
+    color: '#FFFFFF',
   },
-  cancelledActions: {
-    gap: tokens.spacing.sm,
+  paidReceiptMeta: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#636363',
   },
-  fullButton: {
-    width: '100%',
+  paidReceiptValue: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#000000',
+  },
+  finishedFooter: {
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    gap: 10,
+  },
+  backHomeLinkWrap: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  backHomeLinkText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#636363',
+    textDecorationLine: 'underline',
+  },
+  cancelledContent: {
+    flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 64,
+  },
+  cancelledTitle: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.64,
+    color: '#000000',
+  },
+  cancelledSubtitle: {
+    marginTop: 12,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 22,
+    color: '#636363',
   },
 });

@@ -20,15 +20,19 @@ import { tokens } from '../../theme/tokens';
 const SEARCH_DEBOUNCE_MS = 250;
 
 export interface LocationPickerProps {
-  title: string;
+  /** Small muted label directly above the giant borderless input. */
+  fieldLabel: string;
+  /** Large borderless placeholder (e.g. "Enter your location."). */
   searchPlaceholder: string;
   searchTestID: string;
   onBack: () => void;
   onSelectLocation: (location: LocationDto) => void;
+  /** Optional selected pickup display rendered above the Destination input (Figma 36:3536). */
+  selectedPickupDisplay?: string;
+  /** Optional row rendered at the top of the suggestions list (e.g. Current Location). */
   topSlot?: React.ReactNode;
   selectedLocationId?: string | null;
   disabledLocationId?: string | null;
-  disabledLocationLabel?: string;
 }
 
 function BackArrowIcon() {
@@ -36,8 +40,8 @@ function BackArrowIcon() {
     <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
       <Path
         d="M15 18L9 12L15 6"
-        stroke={tokens.colors.textPrimary}
-        strokeWidth={2.2}
+        stroke="#000000"
+        strokeWidth={2}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -45,39 +49,34 @@ function BackArrowIcon() {
   );
 }
 
-function SearchPinIcon({ active }: { active?: boolean }) {
+function PlaceIcon() {
   return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
       <Path
-        d="M12 21C15.5 17.4 19 14.1764 19 10.2C19 6.22355 15.866 3 12 3C8.13401 3 5 6.22355 5 10.2C5 14.1764 8.5 17.4 12 21Z"
-        stroke={active ? tokens.colors.black : tokens.colors.textSecondary}
-        strokeWidth={2}
+        d="M12 21C15.5 17.4 19 14.176 19 10.2C19 6.224 15.866 3 12 3C8.134 3 5 6.224 5 10.2C5 14.176 8.5 17.4 12 21Z"
+        stroke="#000000"
+        strokeWidth={1.7}
         strokeLinejoin="round"
       />
-      <Circle
-        cx={12}
-        cy={10}
-        r={2.5}
-        fill={active ? tokens.colors.black : tokens.colors.textSecondary}
-      />
+      <Circle cx={12} cy={10} r={2.3} stroke="#000000" strokeWidth={1.7} />
     </Svg>
   );
 }
 
 /**
- * Shared debounced Lagos location search and selection screen body
- * used by both pickup and destination pickers.
+ * Minimalist open-typography Lagos location picker matching Figma 36:3153,
+ * 36:3157, and 36:3536.
  */
 export function LocationPicker({
-  title,
+  fieldLabel,
   searchPlaceholder,
   searchTestID,
   onBack,
   onSelectLocation,
+  selectedPickupDisplay,
   topSlot,
   selectedLocationId,
   disabledLocationId,
-  disabledLocationLabel = 'Pickup',
 }: LocationPickerProps) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -92,7 +91,6 @@ export function LocationPicker({
   const {
     data,
     isLoading,
-    isFetching,
     isError,
     error,
     refetch,
@@ -118,37 +116,57 @@ export function LocationPicker({
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.header}>
+        <View style={styles.topRow}>
           <Pressable
             testID="picker-back-button"
             accessibilityRole="button"
             accessibilityLabel="Go back"
             onPress={onBack}
-            style={({ pressed }) => [
-              styles.backButton,
-              pressed && styles.pressed,
-            ]}
+            hitSlop={12}
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
           >
             <BackArrowIcon />
           </Pressable>
-          <Text style={styles.headerTitle}>{title}</Text>
-          <View style={styles.headerSpacer} />
         </View>
 
-        <View style={styles.controlsWrap}>
-          {topSlot}
+        {selectedPickupDisplay ? (
+          <Pressable
+            testID="selected-pickup-summary"
+            accessibilityRole="button"
+            accessibilityLabel={`Selected pickup: ${selectedPickupDisplay}. Tap to change.`}
+            onPress={onBack}
+            style={({ pressed }) => [
+              styles.pickupDisplayBlock,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.fieldLabel}>Pick up location</Text>
+            <Text style={styles.pickupDisplayText} numberOfLines={2}>
+              {selectedPickupDisplay}
+            </Text>
+          </Pressable>
+        ) : null}
 
-          <View style={styles.searchBox}>
+        <View
+          style={[
+            styles.activeFieldBlock,
+            selectedPickupDisplay && styles.activeFieldSpaced,
+          ]}
+        >
+          <Text style={styles.fieldLabel}>{fieldLabel}</Text>
+          <View style={styles.inputRow}>
             <TextInput
               testID={searchTestID}
               accessibilityLabel={searchPlaceholder}
               value={query}
               onChangeText={setQuery}
               placeholder={searchPlaceholder}
-              placeholderTextColor={tokens.colors.textMuted}
+              placeholderTextColor="#9B9B9B"
               returnKeyType="search"
               autoCorrect={false}
-              style={styles.searchInput}
+              autoFocus
+              multiline
+              style={styles.giantInput}
             />
             {query.length > 0 ? (
               <Pressable
@@ -158,7 +176,7 @@ export function LocationPicker({
                 hitSlop={10}
                 style={styles.clearButton}
               >
-                <Text style={styles.clearText}>✕</Text>
+                <Text style={styles.clearText}>×</Text>
               </Pressable>
             ) : null}
           </View>
@@ -198,19 +216,12 @@ export function LocationPicker({
             keyExtractor={(item) => item.id}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.listContent}
-            ListHeaderComponent={
-              <View style={styles.listHeaderRow}>
-                <Text style={styles.listHeaderLabel}>
-                  {debouncedQuery ? 'Search results' : 'Popular Lagos spots'}
-                </Text>
-                {isFetching ? (
-                  <Text style={styles.updatingLabel}>Updating...</Text>
-                ) : null}
-              </View>
-            }
-            renderItem={({ item }) => {
+            showsVerticalScrollIndicator={false}
+            ListHeaderComponent={topSlot ? <>{topSlot}</> : undefined}
+            renderItem={({ item, index }) => {
               const isSelected = item.id === selectedLocationId;
               const isMarkedDisabled = item.id === disabledLocationId;
+              const isLast = index === locations.length - 1;
 
               return (
                 <Pressable
@@ -223,33 +234,24 @@ export function LocationPicker({
                   }}
                   disabled={isMarkedDisabled}
                   onPress={() => {
-                    if (isMarkedDisabled) {
-                      return;
-                    }
+                    if (isMarkedDisabled) return;
                     onSelectLocation(item);
                   }}
                   style={({ pressed }) => [
-                    styles.locationRow,
-                    isSelected && styles.locationRowSelected,
-                    isMarkedDisabled && styles.locationRowDisabled,
-                    pressed && !isMarkedDisabled && styles.rowPressed,
+                    styles.suggestionRow,
+                    !isLast && styles.rowHairline,
+                    isMarkedDisabled && styles.rowDisabled,
+                    pressed && !isMarkedDisabled && styles.pressed,
                   ]}
                 >
-                  <View style={styles.pinWrap}>
-                    <SearchPinIcon active={isSelected} />
+                  <View style={styles.suggestionIcon}>
+                    <PlaceIcon />
                   </View>
-                  <View style={styles.locationTextCol}>
-                    <View style={styles.nameRow}>
-                      <Text style={styles.locationName} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <View style={styles.areaPill}>
-                        <Text style={styles.areaPillText}>
-                          {isMarkedDisabled ? disabledLocationLabel : item.area}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.locationAddress} numberOfLines={1}>
+                  <View style={styles.suggestionTextCol}>
+                    <Text style={styles.suggestionName} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={styles.suggestionAddress} numberOfLines={1}>
                       {item.address}
                     </Text>
                   </View>
@@ -266,161 +268,115 @@ export function LocationPicker({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: tokens.colors.white,
+    backgroundColor: '#FFFFFF',
   },
   flex: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: tokens.spacing.lg,
-    paddingTop: tokens.spacing.sm,
-    paddingBottom: tokens.spacing.md,
+  topRow: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 4,
   },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: tokens.colors.surface,
+  backBtn: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pressed: {
-    opacity: 0.7,
+    opacity: 0.65,
   },
-  headerTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h3.fontSize,
-    lineHeight: tokens.typography.h3.lineHeight,
-    color: tokens.colors.textPrimary,
+  pickupDisplayBlock: {
+    marginHorizontal: 24,
+    marginTop: 12,
   },
-  headerSpacer: {
-    width: 40,
+  pickupDisplayText: {
+    marginTop: 8,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 38,
+    letterSpacing: -0.64,
+    color: '#000000',
   },
-  controlsWrap: {
-    paddingHorizontal: tokens.spacing.lg,
-    paddingBottom: tokens.spacing.md,
-    gap: tokens.spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: tokens.colors.border,
+  activeFieldBlock: {
+    marginHorizontal: 24,
+    marginTop: 20,
   },
-  searchBox: {
+  activeFieldSpaced: {
+    marginTop: 28,
+  },
+  fieldLabel: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#636363',
+  },
+  inputRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    height: 50,
-    borderRadius: tokens.radii.md,
-    borderWidth: 1.5,
-    borderColor: tokens.colors.border,
-    backgroundColor: tokens.colors.surface,
-    paddingHorizontal: tokens.spacing.md,
+    alignItems: 'flex-start',
+    marginTop: 10,
   },
-  searchInput: {
+  giantInput: {
     flex: 1,
-    height: '100%',
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
-    paddingVertical: 0,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 38,
+    letterSpacing: -0.64,
+    color: '#000000',
+    padding: 0,
+    margin: 0,
+    textAlignVertical: 'top',
   },
   clearButton: {
-    padding: tokens.spacing.xs,
-    marginLeft: tokens.spacing.xs,
+    paddingHorizontal: 6,
+    paddingTop: 4,
   },
   clearText: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: 14,
-    color: tokens.colors.textSecondary,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 24,
+    lineHeight: 28,
+    color: '#9B9B9B',
   },
   stateContainer: {
     flex: 1,
   },
   listContent: {
-    paddingHorizontal: tokens.spacing.lg,
-    paddingTop: tokens.spacing.md,
-    paddingBottom: tokens.spacing.xxl,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    paddingBottom: 40,
   },
-  listHeaderRow: {
+  suggestionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: tokens.spacing.sm,
+    paddingVertical: 16,
+    gap: 17,
   },
-  listHeaderLabel: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  updatingLabel: {
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.small.fontSize,
-    color: tokens.colors.textMuted,
-  },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: tokens.spacing.md,
-    paddingHorizontal: tokens.spacing.sm,
-    borderRadius: tokens.radii.md,
+  rowHairline: {
     borderBottomWidth: 1,
-    borderBottomColor: tokens.colors.surface,
-    gap: tokens.spacing.md,
+    borderBottomColor: '#EAEAEA',
   },
-  locationRowSelected: {
-    backgroundColor: tokens.colors.surface,
+  rowDisabled: {
+    opacity: 0.38,
   },
-  locationRowDisabled: {
-    opacity: 0.45,
+  suggestionIcon: {
+    width: 17,
+    height: 17,
   },
-  rowPressed: {
-    backgroundColor: tokens.colors.surface,
-    opacity: 0.85,
-  },
-  pinWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: tokens.colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  locationTextCol: {
+  suggestionTextCol: {
     flex: 1,
-    gap: 2,
+    gap: 6,
   },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: tokens.spacing.sm,
-  },
-  locationName: {
-    flex: 1,
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  areaPill: {
-    paddingHorizontal: tokens.spacing.sm,
-    paddingVertical: 2,
-    borderRadius: tokens.radii.sm,
-    backgroundColor: tokens.colors.surface,
-  },
-  areaPillText: {
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.small.fontSize,
-    lineHeight: tokens.typography.small.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  locationAddress: {
+  suggestionName: {
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
+    fontSize: 17,
+    lineHeight: 21,
+    color: '#424242',
+  },
+  suggestionAddress: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 13,
+    lineHeight: 17,
+    color: '#9A9A9A',
   },
 });

@@ -1,26 +1,22 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
+  Image,
+  Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  GogoLogo,
-  HubHistoryArt,
-  HubPackageArt,
-  HubRideArt,
-  HubTruckArt,
-} from '../../../assets/figma';
+import Svg, { Path } from 'react-native-svg';
 import { IncomingShareBanner } from '../../components/IncomingShareBanner';
+import { RideMap } from '../../components/RideMap';
 import { ShareRequestCard } from '../../components/ShareRequestCard';
-import { Card, useToast } from '../../components/ui';
-import { ApiClientError, apiFetch } from '../../lib/apiClient';
+import { MapFadeOverlay } from '../../components/booking/MapFadeOverlay';
+import { useToast } from '../../components/ui';
+import { API_BASE_URL, ApiClientError, apiFetch } from '../../lib/apiClient';
 import { formatE164ForDisplay } from '../../lib/phone';
 import type {
   AcceptShareResponse,
@@ -30,8 +26,17 @@ import type {
   RideStatus,
 } from '../../lib/types';
 import { useAuthStore } from '../../store/authStore';
-import { useBookingStore } from '../../store/bookingStore';
+import {
+  CURRENT_LOCATION_LAGOS,
+  useBookingStore,
+} from '../../store/bookingStore';
 import { tokens } from '../../theme/tokens';
+
+const USER_AVATAR_FALLBACK = require('../../../assets/figma/booking/user-avatar.png');
+const ICON_CAR = require('../../../assets/figma/booking/icon-car.png');
+const ICON_PACKAGE = require('../../../assets/figma/booking/icon-package.png');
+const ICON_TRUCK = require('../../../assets/figma/booking/icon-truck.png');
+const ICON_HISTORY = require('../../../assets/figma/booking/icon-history.png');
 
 const STATUS_LABELS: Record<RideStatus, string> = {
   scheduled: 'Scheduled Ride',
@@ -43,24 +48,44 @@ const STATUS_LABELS: Record<RideStatus, string> = {
   cancelled: 'Cancelled',
 };
 
+function getGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Morning';
+  if (hour < 17) return 'Afternoon';
+  return 'Evening';
+}
+
+function PlusIcon({ rotated }: { rotated?: boolean }) {
+  return (
+    <View style={rotated ? styles.rotated : undefined}>
+      <Svg width={32} height={32} viewBox="0 0 32 32" fill="none">
+        <Path
+          d="M16 5V27M5 16H27"
+          stroke="#FFFFFF"
+          strokeWidth={2.2}
+          strokeLinecap="round"
+        />
+      </Svg>
+    </View>
+  );
+}
+
 export default function HomeHubScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const toast = useToast();
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const resetBooking = useBookingStore((state) => state.reset);
 
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [selectedShare, setSelectedShare] =
     useState<IncomingSharePreviewDto | null>(null);
   const [shareActionLoading, setShareActionLoading] = useState(false);
 
-  const {
-    data: activeRidesData,
-    isLoading: isCheckingActiveRide,
-    isError: isActiveRideError,
-    refetch: refetchActiveRides,
-  } = useQuery({
+  const { data: activeRidesData, refetch: refetchActiveRides } = useQuery({
     queryKey: ['rides', 'active'],
     queryFn: () => apiFetch<ListRidesResponse>('/api/v1/rides?scope=active'),
   });
@@ -81,6 +106,25 @@ export default function HomeHubScreen() {
 
   const activeRide = activeRidesData?.rides[0] ?? null;
   const incomingShare = incomingSharesData?.shares[0] ?? null;
+
+  const firstName = useMemo(() => {
+    const trimmed = user?.full_name?.trim();
+    if (!trimmed) return 'there';
+    return trimmed.split(/\s+/)[0] || 'there';
+  }, [user?.full_name]);
+
+  const avatarSource = useMemo(() => {
+    const url = user?.avatar_url?.trim();
+    if (!url) return USER_AVATAR_FALLBACK;
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return { uri: url };
+    }
+    return { uri: `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}` };
+  }, [user?.avatar_url]);
+
+  const userIdentifier = user?.phone
+    ? formatE164ForDisplay(user.phone)
+    : user?.email ?? 'Lagos, Nigeria';
 
   const handleAcceptShare = async (shareId: string) => {
     if (shareActionLoading) return;
@@ -130,18 +174,14 @@ export default function HomeHubScreen() {
     }
   };
 
-  const userSubtitle = user?.full_name
-    ? `Hi, ${user.full_name}`
-    : user?.phone
-      ? formatE164ForDisplay(user.phone)
-      : user?.email ?? 'Lagos, Nigeria';
-
   const handleBookRide = () => {
+    setMenuOpen(false);
     resetBooking();
     router.push('/(app)/book/pickup' as never);
   };
 
   const handleViewMyRides = () => {
+    setMenuOpen(false);
     router.push('/my-rides' as never);
   };
 
@@ -150,108 +190,85 @@ export default function HomeHubScreen() {
   };
 
   const handleSignOut = async () => {
+    setProfileOpen(false);
+    setMenuOpen(false);
     resetBooking();
     await logout();
   };
 
-  const hubActions = [
+  const menuActions = [
     {
       id: 'book-ride',
       testID: 'hub-book-ride',
       title: 'Book a Ride',
-      subtitle: 'Go anywhere in Lagos',
-      art: <HubRideArt width={48} height={48} />,
+      icon: ICON_CAR,
       onPress: handleBookRide,
-      comingSoon: false,
-    },
-    {
-      id: 'my-rides',
-      testID: 'hub-my-rides',
-      title: 'View My Rides',
-      subtitle: 'Trips & receipts',
-      art: <HubHistoryArt width={48} height={48} />,
-      onPress: handleViewMyRides,
-      comingSoon: false,
     },
     {
       id: 'send-package',
       testID: 'hub-send-package',
       title: 'Send a Package',
-      subtitle: 'Express delivery',
-      art: <HubPackageArt width={48} height={48} />,
+      icon: ICON_PACKAGE,
       onPress: handleComingSoon,
-      comingSoon: true,
     },
     {
       id: 'moving-truck',
       testID: 'hub-moving-truck',
       title: 'Get a Moving Truck',
-      subtitle: 'Large item haulage',
-      art: <HubTruckArt width={48} height={48} />,
+      icon: ICON_TRUCK,
       onPress: handleComingSoon,
-      comingSoon: true,
+    },
+    {
+      id: 'my-rides',
+      testID: 'hub-my-rides',
+      title: 'View My Rides',
+      icon: ICON_HISTORY,
+      onPress: handleViewMyRides,
     },
   ] as const;
 
+  const fabBottom = Math.max(insets.bottom + 36, 44);
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
+    <View style={styles.screen}>
+      {/* Default State — Home Map (Figma 36:3807) */}
+      <View style={StyleSheet.absoluteFill}>
+        <RideMap pickup={CURRENT_LOCATION_LAGOS} hideLegend />
+        <MapFadeOverlay fadeStart="58%" fadeEnd="82%" topOpacity={0.18} topFade endOpacity={0.96} />
+      </View>
+
+      <View
+        style={[
+          styles.topOverlay,
+          { paddingTop: Math.max(insets.top + 14, 24) },
+        ]}
+        pointerEvents="box-none"
       >
         <View style={styles.topBar}>
-          <View style={styles.brandRow}>
-            <GogoLogo width={40} height={40} />
-            <View style={styles.brandTextCol}>
-              <Text style={styles.brandTitle}>GoGo</Text>
-              <Text style={styles.userLabel} numberOfLines={1}>
-                {userSubtitle}
-              </Text>
-            </View>
+          <View style={styles.locationCol}>
+            <Text style={styles.locationLabel}>You’re at:</Text>
+            <Text style={styles.locationValue}>Adeola Odeku St.</Text>
           </View>
 
           <Pressable
-            testID="sign-out-button"
+            testID="home-avatar-button"
             accessibilityRole="button"
-            accessibilityLabel="Sign out"
-            onPress={() => void handleSignOut()}
+            accessibilityLabel="Account and sign out"
+            onPress={() => setProfileOpen(true)}
             style={({ pressed }) => [
-              styles.signOutPill,
+              styles.avatarBtn,
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.signOutText}>Sign out</Text>
+            <Image
+              source={avatarSource}
+              style={styles.avatarImage}
+              resizeMode="cover"
+            />
           </Pressable>
         </View>
 
-        <View style={styles.heroSection}>
-          <Text style={styles.heroTitle}>What would you like to do today?</Text>
-          <Text style={styles.heroSubtitle}>
-            Choose a service below to get moving across Lagos.
-          </Text>
-        </View>
-
-        {isCheckingActiveRide && !activeRidesData ? (
-          <View style={styles.activeCheckRow} testID="active-ride-loading">
-            <ActivityIndicator size="small" color={tokens.colors.textSecondary} />
-            <Text style={styles.activeCheckText}>Checking active trips...</Text>
-          </View>
-        ) : isActiveRideError ? (
-          <Card variant="surface" padding={tokens.spacing.md} style={styles.activeErrorCard}>
-            <View style={styles.activeErrorRow}>
-              <Text style={styles.activeErrorText}>
-                Could not check for active rides.
-              </Text>
-              <Pressable
-                testID="active-ride-retry"
-                accessibilityRole="button"
-                onPress={() => void refetchActiveRides()}
-              >
-                <Text style={styles.retryLink}>Retry</Text>
-              </Pressable>
-            </View>
-          </Card>
-        ) : activeRide ? (
+        {activeRide ? (
           <Pressable
             testID="active-ride-banner"
             accessibilityRole="button"
@@ -262,56 +279,159 @@ export default function HomeHubScreen() {
               pressed && styles.activeBannerPressed,
             ]}
           >
-            <View style={styles.activeBannerBadgeRow}>
-              <View style={styles.liveDot} />
-              <Text style={styles.activeBannerStatus}>
+            <View style={styles.activeBannerTopRow}>
+              <View style={styles.activeDot} />
+              <Text style={styles.activeStatusText}>
                 {STATUS_LABELS[activeRide.status]}
               </Text>
+              <Text style={styles.activeResumeText}>Resume →</Text>
             </View>
-            <Text style={styles.activeBannerRoute} numberOfLines={1}>
+            <Text style={styles.activeRouteText} numberOfLines={1}>
               To {activeRide.destination_address}
             </Text>
-            <Text style={styles.activeBannerCta}>Tap to resume ride →</Text>
           </Pressable>
         ) : null}
 
         {incomingShare ? (
-          <IncomingShareBanner
-            share={incomingShare}
-            disabled={shareActionLoading}
-            onViewMore={() => setSelectedShare(incomingShare)}
-            onAccept={() => void handleAcceptShare(incomingShare.share_id)}
-            onDecline={() => void handleDeclineShare(incomingShare.share_id)}
-          />
+          <View style={styles.bannerSpacing}>
+            <IncomingShareBanner
+              share={incomingShare}
+              disabled={shareActionLoading}
+              onViewMore={() => setSelectedShare(incomingShare)}
+              onAccept={() => void handleAcceptShare(incomingShare.share_id)}
+              onDecline={() => void handleDeclineShare(incomingShare.share_id)}
+            />
+          </View>
         ) : null}
+      </View>
 
-        <View style={styles.grid}>
-          {hubActions.map((action) => (
-            <Card
-              key={action.id}
-              testID={action.testID}
-              accessibilityLabel={action.title}
-              variant="outlined"
-              padding={tokens.spacing.lg}
-              onPress={action.onPress}
-              style={styles.hubCard}
-            >
-              <View style={styles.cardTopRow}>
-                {action.art}
-                {action.comingSoon ? (
-                  <View style={styles.soonBadge}>
-                    <Text style={styles.soonBadgeText}>Soon</Text>
-                  </View>
-                ) : null}
-              </View>
-              <View style={styles.cardTextWrap}>
-                <Text style={styles.cardTitle}>{action.title}</Text>
-                <Text style={styles.cardSubtitle}>{action.subtitle}</Text>
-              </View>
-            </Card>
-          ))}
+      <View
+        style={[styles.bottomRow, { bottom: fabBottom }]}
+        pointerEvents="box-none"
+      >
+        <View style={styles.heroTextCol}>
+          <Text style={styles.greetingText}>
+            {getGreeting()}, {firstName}
+          </Text>
+          <Text style={styles.heroHeadline}>
+            {'What would\nyou like to do\ntoday?'}
+          </Text>
         </View>
-      </ScrollView>
+
+        <Pressable
+          testID="home-open-menu-button"
+          accessibilityRole="button"
+          accessibilityLabel="Open actions"
+          onPress={() => setMenuOpen(true)}
+          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        >
+          <PlusIcon />
+        </Pressable>
+      </View>
+
+      {/* Expanded State — Action Menu (Figma 36:1907) */}
+      {menuOpen ? (
+        <View style={styles.menuOverlay}>
+          <Text
+            style={[
+              styles.menuPrompt,
+              { top: Math.max(insets.top + 28, 44) },
+            ]}
+          >
+            What would you like to do today?
+          </Text>
+
+          <View style={[styles.menuList, { bottom: fabBottom + 112 }]}>
+            {menuActions.map((action) => (
+              <Pressable
+                key={action.id}
+                testID={action.testID}
+                accessibilityRole="button"
+                accessibilityLabel={action.title}
+                onPress={action.onPress}
+                style={({ pressed }) => [
+                  styles.menuRow,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Image
+                  source={action.icon}
+                  style={styles.menuIcon}
+                  resizeMode="contain"
+                />
+                <Text style={styles.menuLabel}>{action.title}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Pressable
+            testID="home-close-menu-button"
+            accessibilityRole="button"
+            accessibilityLabel="Close actions"
+            onPress={() => setMenuOpen(false)}
+            style={({ pressed }) => [
+              styles.menuCloseFab,
+              { bottom: fabBottom },
+              pressed && styles.fabPressed,
+            ]}
+          >
+            <PlusIcon rotated />
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Profile / Sign Out Modal */}
+      <Modal
+        visible={profileOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProfileOpen(false)}
+      >
+        <View style={styles.profileBackdropWrap}>
+          <Pressable
+            accessibilityLabel="Close profile modal"
+            onPress={() => setProfileOpen(false)}
+            style={styles.profileBackdrop}
+          />
+          <View style={styles.profileCard}>
+            <Image
+              source={avatarSource}
+              style={styles.profileAvatarLarge}
+              resizeMode="cover"
+            />
+            <Text style={styles.profileName}>
+              {user?.full_name?.trim() || 'GoGo Rider'}
+            </Text>
+            <Text style={styles.profileSub}>{userIdentifier}</Text>
+
+            <View style={styles.profileActions}>
+              <Pressable
+                testID="sign-out-button"
+                accessibilityRole="button"
+                accessibilityLabel="Sign out"
+                onPress={() => void handleSignOut()}
+                style={({ pressed }) => [
+                  styles.profilePrimaryBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.profilePrimaryText}>Sign out</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                onPress={() => setProfileOpen(false)}
+                style={({ pressed }) => [
+                  styles.profileSecondaryBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.profileSecondaryText}>Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <ShareRequestCard
         visible={Boolean(selectedShare)}
@@ -321,196 +441,267 @@ export default function HomeHubScreen() {
         onAccept={(sid) => void handleAcceptShare(sid)}
         onDecline={(sid) => void handleDeclineShare(sid)}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  screen: {
     flex: 1,
-    backgroundColor: tokens.colors.white,
+    backgroundColor: '#FFFFFF',
   },
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: tokens.spacing.xl,
-    paddingTop: tokens.spacing.md,
-    paddingBottom: tokens.spacing.xxl,
-    gap: tokens.spacing.xl,
+  topOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 24,
+    gap: 12,
   },
   topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: tokens.spacing.md,
-  },
-  brandRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacing.md,
-  },
-  brandTextCol: {
-    flex: 1,
-  },
-  brandTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h3.fontSize,
-    lineHeight: tokens.typography.h3.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  userLabel: {
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  signOutPill: {
-    paddingHorizontal: tokens.spacing.md,
-    paddingVertical: tokens.spacing.sm,
-    borderRadius: tokens.radii.pill,
-    borderWidth: 1,
-    borderColor: tokens.colors.border,
-    backgroundColor: tokens.colors.surface,
-  },
-  pressed: {
-    opacity: 0.7,
-  },
-  signOutText: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  heroSection: {
-    gap: tokens.spacing.xs,
-  },
-  heroTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h1.fontSize,
-    lineHeight: tokens.typography.h1.lineHeight,
-    color: tokens.colors.textPrimary,
-    letterSpacing: -0.4,
-  },
-  heroSubtitle: {
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  activeCheckRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacing.sm,
-    paddingVertical: tokens.spacing.xs,
-  },
-  activeCheckText: {
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textSecondary,
-  },
-  activeErrorCard: {
-    borderRadius: tokens.radii.md,
-  },
-  activeErrorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: tokens.spacing.md,
-  },
-  activeErrorText: {
-    flex: 1,
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textSecondary,
-  },
-  retryLink: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.textPrimary,
-    textDecorationLine: 'underline',
-  },
-  activeBanner: {
-    backgroundColor: tokens.colors.black,
-    borderRadius: tokens.radii.card,
-    padding: tokens.spacing.lg,
-    gap: tokens.spacing.xs,
-  },
-  activeBannerPressed: {
-    opacity: 0.9,
-  },
-  activeBannerBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacing.sm,
-  },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#22C55E',
-  },
-  activeBannerStatus: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.white,
-    opacity: 0.9,
-  },
-  activeBannerRoute: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h3.fontSize,
-    lineHeight: tokens.typography.h3.lineHeight,
-    color: tokens.colors.white,
-  },
-  activeBannerCta: {
-    marginTop: tokens.spacing.xs,
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    color: tokens.colors.white,
-    textDecorationLine: 'underline',
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: tokens.spacing.md,
-  },
-  hubCard: {
-    flexBasis: '47%',
-    flexGrow: 1,
-    minHeight: 156,
-    justifyContent: 'space-between',
-    gap: tokens.spacing.md,
-  },
-  cardTopRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
   },
-  soonBadge: {
-    paddingHorizontal: tokens.spacing.sm,
-    paddingVertical: 2,
-    borderRadius: tokens.radii.pill,
-    backgroundColor: tokens.colors.surface,
+  locationCol: {
+    gap: 4,
   },
-  soonBadgeText: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.small.fontSize,
-    lineHeight: tokens.typography.small.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  cardTextWrap: {
-    gap: 2,
-  },
-  cardTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textPrimary,
-  },
-  cardSubtitle: {
+  locationLabel: {
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#636363',
+  },
+  locationValue: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#000000',
+  },
+  avatarBtn: {
+    width: 37,
+    height: 37,
+    borderRadius: 18.5,
+    overflow: 'hidden',
+    backgroundColor: '#EEEEEE',
+  },
+  avatarImage: {
+    width: 37,
+    height: 37,
+  },
+  activeBanner: {
+    backgroundColor: '#000000',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 4,
+  },
+  activeBannerPressed: {
+    opacity: 0.9,
+  },
+  activeBannerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  activeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#22C55E',
+  },
+  activeStatusText: {
+    flex: 1,
+    fontFamily: tokens.fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#FFFFFF',
+  },
+  activeResumeText: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#FFFFFF',
+  },
+  activeRouteText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 19,
+    color: '#E5E5E5',
+  },
+  bannerSpacing: {
+    marginTop: 4,
+  },
+  bottomRow: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  heroTextCol: {
+    flex: 1,
+    paddingRight: 16,
+  },
+  greetingText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#000000',
+    marginBottom: 10,
+  },
+  heroHeadline: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.64,
+    color: '#000000',
+  },
+  fab: {
+    width: 79,
+    height: 79,
+    borderRadius: 39.5,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fabPressed: {
+    opacity: 0.85,
+  },
+  rotated: {
+    transform: [{ rotate: '45deg' }],
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  menuOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 50,
+    elevation: 20,
+    backgroundColor: '#FFFFFF',
+  },
+  menuPrompt: {
+    position: 'absolute',
+    left: 24,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#636363',
+  },
+  menuList: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    gap: 36,
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  menuIcon: {
+    width: 32,
+    height: 32,
+  },
+  menuLabel: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.6,
+    color: '#000000',
+  },
+  menuCloseFab: {
+    position: 'absolute',
+    right: 24,
+    width: 79,
+    height: 79,
+    borderRadius: 39.5,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileBackdropWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  profileBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.38)',
+  },
+  profileCard: {
+    width: '100%',
+    maxWidth: 320,
+    borderRadius: 27,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 28,
+    paddingTop: 32,
+    paddingBottom: 24,
+    alignItems: 'center',
+    gap: 8,
+  },
+  profileAvatarLarge: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#EEEEEE',
+    marginBottom: 4,
+  },
+  profileName: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 20,
+    lineHeight: 26,
+    color: '#000000',
+    textAlign: 'center',
+  },
+  profileSub: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#636363',
+    textAlign: 'center',
+  },
+  profileActions: {
+    width: '100%',
+    marginTop: 20,
+    gap: 8,
+  },
+  profilePrimaryBtn: {
+    height: 48,
+    borderRadius: 42,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profilePrimaryText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#FFFFFF',
+  },
+  profileSecondaryBtn: {
+    height: 48,
+    borderRadius: 42,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileSecondaryText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#161616',
   },
 });

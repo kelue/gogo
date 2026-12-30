@@ -10,15 +10,15 @@ import {
 } from '../../../store/bookingStore';
 import { tokens } from '../../../theme/tokens';
 
-function CurrentLocationIcon() {
+function GpsFixedIcon() {
   return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Circle cx={12} cy={12} r={8} stroke={tokens.colors.white} strokeWidth={2} />
-      <Circle cx={12} cy={12} r={3} fill={tokens.colors.white} />
+    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={7} stroke="#000000" strokeWidth={1.8} />
+      <Circle cx={12} cy={12} r={2.5} fill="#000000" />
       <Path
-        d="M12 2V4M12 20V22M2 12H4M20 12H22"
-        stroke={tokens.colors.white}
-        strokeWidth={2}
+        d="M12 2V5M12 19V22M2 12H5M19 12H22"
+        stroke="#000000"
+        strokeWidth={1.8}
         strokeLinecap="round"
       />
     </Svg>
@@ -37,8 +37,8 @@ export default function PickupPickerScreen() {
 
   return (
     <LocationPicker
-      title="Select pickup"
-      searchPlaceholder="Search pickup location in Lagos"
+      fieldLabel="Pick up location"
+      searchPlaceholder="Enter your location."
       searchTestID="pickup-search-input"
       onBack={() => router.back()}
       onSelectLocation={handleSelectPickup}
@@ -47,23 +47,22 @@ export default function PickupPickerScreen() {
         <Pressable
           testID="current-location-button"
           accessibilityRole="button"
-          accessibilityLabel="Use current location, 4 Adeola Odeku St, Victoria Island"
+          accessibilityLabel={`Use current location, ${CURRENT_LOCATION_LAGOS.address}`}
           onPress={() => handleSelectPickup(CURRENT_LOCATION_LAGOS)}
           style={({ pressed }) => [
-            styles.currentLocationCard,
-            pressed && styles.currentLocationPressed,
+            styles.currentRow,
+            pressed && styles.pressed,
           ]}
         >
-          <View style={styles.currentIconWrap}>
-            <CurrentLocationIcon />
+          <View style={styles.currentIcon}>
+            <GpsFixedIcon />
           </View>
-          <View style={styles.currentTextWrap}>
+          <View style={styles.currentTextCol}>
             <Text style={styles.currentTitle}>Current Location</Text>
             <Text style={styles.currentAddress} numberOfLines={1}>
-              {CURRENT_LOCATION_LAGOS.address}
+              4 Adeola Odeku St, Victoria Island 106104
             </Text>
           </View>
-          <Text style={styles.chevron}>→</Text>
         </Pressable>
       }
     />
@@ -71,47 +70,35 @@ export default function PickupPickerScreen() {
 }
 
 const styles = StyleSheet.create({
-  currentLocationCard: {
+  currentRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: tokens.colors.surface,
-    borderRadius: tokens.radii.md,
-    borderWidth: 1,
-    borderColor: tokens.colors.border,
-    paddingHorizontal: tokens.spacing.md,
-    paddingVertical: tokens.spacing.md,
-    gap: tokens.spacing.md,
+    paddingVertical: 16,
+    gap: 17,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EAEAEA',
   },
-  currentLocationPressed: {
-    opacity: 0.8,
+  pressed: {
+    opacity: 0.65,
   },
-  currentIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: tokens.colors.black,
-    alignItems: 'center',
-    justifyContent: 'center',
+  currentIcon: {
+    width: 17,
+    height: 17,
   },
-  currentTextWrap: {
+  currentTextCol: {
     flex: 1,
-    gap: 2,
+    gap: 6,
   },
   currentTitle: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textPrimary,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 17,
+    lineHeight: 21,
+    color: '#424242',
   },
   currentAddress: {
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textSecondary,
-  },
-  chevron: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: 16,
-    color: tokens.colors.textPrimary,
+    fontSize: 13,
+    lineHeight: 17,
+    color: '#9A9A9A',
   },
 });
