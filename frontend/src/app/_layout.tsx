@@ -22,7 +22,7 @@ export const unstable_settings = {
   anchor: '(auth)',
 };
 
-const MIN_SPLASH_MS = 900;
+const MIN_SPLASH_MS = 1600;
 const SETUP_ROUTES = new Set([
   'complete-profile',
   'profile-photo',

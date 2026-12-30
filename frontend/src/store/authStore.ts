@@ -39,7 +39,13 @@ export const useAuthStore = create<AuthState>((set) => ({
         getOnboardingCompleted(),
       ]);
       if (!token) {
-        set({ token: null, user: null, onboardingCompleted, isHydrated: true });
+        set({
+          token: null,
+          user: null,
+          // In dev/Expo Go, start signed-out cold launches on Onboarding so it can be replayed anytime.
+          onboardingCompleted: __DEV__ ? false : onboardingCompleted,
+          isHydrated: true,
+        });
         return;
       }
 
@@ -84,8 +90,15 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: async () => {
     await clearStoredToken();
+    await setOnboardingCompleted(false);
     await resetQueryCache();
     idempotencyKeys.clearAll();
-    set({ token: null, user: null, pendingAccountSetup: false, isHydrated: true });
+    set({
+      token: null,
+      user: null,
+      onboardingCompleted: false,
+      pendingAccountSetup: false,
+      isHydrated: true,
+    });
   },
 }));
