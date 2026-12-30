@@ -245,6 +245,20 @@ async fn fare_estimate_and_geofence_rejection() {
             .any(|l| l["address"].as_str() == Some("University of Lagos, Yaba"))
     );
 
+    // Malformed query string (duplicate scalar key) on /locations returns JSON error envelope.
+    let (bad_loc_status, bad_loc_json) = send_json(
+        app.clone(),
+        "GET",
+        "/api/v1/locations?q=a&q=b",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(bad_loc_status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_loc_json["error"]["code"], "INVALID_REQUEST");
+    assert!(bad_loc_json["error"]["message"].is_string());
+
     // When enable_simulator=false, /api/v1/dev/* must not be mounted.
     let (dev_status, dev_json) =
         send_json(app.clone(), "POST", "/api/v1/dev/drivers/reset", None, None, None).await;
@@ -567,7 +581,7 @@ async fn single_rider_cannot_hold_two_active_rides() {
     let mut sched_payload = yaba_to_lekki_payload("gogo_basic");
     sched_payload["scheduled_for"] = json!((chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339());
     let (sched_status, sched_json) = send_json(
-        app,
+        app.clone(),
         "POST",
         "/api/v1/rides",
         Some(&token),
@@ -577,6 +591,48 @@ async fn single_rider_cannot_hold_two_active_rides() {
     .await;
     assert_eq!(sched_status, StatusCode::CREATED);
     assert_eq!(sched_json["status"], "scheduled");
+    let sched_id = sched_json["id"].as_str().unwrap();
+
+    // Advancing the scheduled ride while another active ride exists returns 409 ACTIVE_RIDE_EXISTS.
+    let (adv_conflict_status, adv_conflict_json) = send_json(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/dev/rides/{sched_id}/advance"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(adv_conflict_status, StatusCode::CONFLICT);
+    assert_eq!(adv_conflict_json["error"]["code"], "ACTIVE_RIDE_EXISTS");
+    assert_eq!(
+        adv_conflict_json["error"]["active_ride_id"].as_str(),
+        Some(first_id)
+    );
+
+    // After cancelling the active ride, advancing the scheduled ride succeeds cleanly.
+    let (cancel_status, _) = send_json(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/rides/{first_id}/cancel"),
+        Some(&token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(cancel_status, StatusCode::OK);
+
+    let (adv_ok_status, adv_ok_json) = send_json(
+        app,
+        "POST",
+        &format!("/api/v1/dev/rides/{sched_id}/advance"),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(adv_ok_status, StatusCode::OK);
+    assert_eq!(adv_ok_json["status"], "searching");
 
     cleanup_users(&db, &[(user_id, phone)]).await;
 }
@@ -880,6 +936,20 @@ async fn ownership_isolation() {
             .iter()
             .any(|r| r["id"] == ride_id)
     );
+
+    // Malformed query string (duplicate scalar key) on /rides returns JSON error envelope.
+    let (bad_q_status, bad_q_json) = send_json(
+        app.clone(),
+        "GET",
+        "/api/v1/rides?scope=active&scope=history",
+        Some(&token_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(bad_q_status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_q_json["error"]["code"], "INVALID_REQUEST");
+    assert!(bad_q_json["error"]["message"].is_string());
 
     // Rider B receives 404 on GET and POST cancel.
     let (b_get_s, b_get_j) = send_json(

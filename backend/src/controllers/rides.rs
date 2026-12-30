@@ -1,7 +1,7 @@
 use axum::{
     Json,
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{Path, Query, State, rejection::QueryRejection},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -22,7 +22,10 @@ use crate::{
         idempotency::{IdempotencyService, extract_idempotency_key},
     },
     domain::{
-        dispatch::{RIDE_SELECT_SQL, load_ride_dto, ride_dto_from_row},
+        dispatch::{
+            RIDE_SELECT_SQL, ensure_no_other_active_ride, load_ride_dto, lock_rider_active_slot,
+            ride_dto_from_row,
+        },
         fares::calculate_fare,
         locations::{Coords, validate_lagos_coords},
         state_machine::{RideStatus, RideType, can_transition},
@@ -111,45 +114,8 @@ pub async fn create_ride(
                 };
 
                 if initial_status == RideStatus::Searching {
-                    let rider_lock_key = format!("rider_active:{rider_id}");
-                    txn.execute_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                        [rider_lock_key.into()],
-                    ))
-                    .await
-                    .map_err(|err| {
-                        tracing::error!(error = %err, %rider_id, "failed to acquire rider active lock");
-                        ApiError::internal("DB_ERROR", "Failed to create ride")
-                    })?;
-
-                    let existing = txn
-                        .query_one_raw(Statement::from_sql_and_values(
-                            DbBackend::Postgres,
-                            "SELECT id
-                             FROM rides
-                             WHERE rider_id = $1
-                               AND status IN ('searching', 'driver_on_the_way', 'arrived', 'on_trip')
-                             LIMIT 1",
-                            [rider_id.into()],
-                        ))
-                        .await
-                        .map_err(|err| {
-                            tracing::error!(error = %err, %rider_id, "failed to check active rides");
-                            ApiError::internal("DB_ERROR", "Failed to create ride")
-                        })?;
-
-                    if let Some(row) = existing {
-                        let active_ride_id: Uuid = row.try_get_by_index(0).map_err(|err| {
-                            tracing::error!(error = %err, "failed to decode active_ride_id");
-                            ApiError::internal("DB_ERROR", "Failed to create ride")
-                        })?;
-                        return Err(ApiError::conflict_with_data(
-                            "ACTIVE_RIDE_EXISTS",
-                            "You already have an active ride.",
-                            json!({ "active_ride_id": active_ride_id }),
-                        ));
-                    }
+                    lock_rider_active_slot(txn, rider_id).await?;
+                    ensure_no_other_active_ride(txn, rider_id, None).await?;
                 }
 
                 let fare = calculate_fare(ride_type, pickup, dest);
@@ -228,8 +194,10 @@ pub async fn create_ride(
 pub async fn list_rides(
     State(ctx): State<AppContext>,
     auth: AuthenticatedUser,
-    Query(query): Query<ListRidesQuery>,
+    query: Result<Query<ListRidesQuery>, QueryRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let Query(query) =
+        query.map_err(|err| ApiError::bad_request("INVALID_REQUEST", err.body_text()))?;
     let scope = query
         .scope
         .as_deref()

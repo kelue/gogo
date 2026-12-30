@@ -10,7 +10,10 @@ use uuid::Uuid;
 use crate::{
     common::error::ApiError,
     domain::{
-        dispatch::{RideDto, assign_driver_locked, load_ride_dto},
+        dispatch::{
+            RideDto, assign_driver_locked, ensure_no_other_active_ride, load_ride_dto,
+            lock_rider_active_slot,
+        },
         state_machine::{RideStatus, RideType, can_transition},
     },
 };
@@ -49,6 +52,26 @@ pub async fn advance_ride_stage(
         ApiError::internal("DB_ERROR", "Failed to start database transaction")
     })?;
 
+    let rider_row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT rider_id FROM rides WHERE id = $1",
+            [ride_id.into()],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, %ride_id, "failed to fetch ride owner for advancement");
+            ApiError::internal("DB_ERROR", "Failed to advance ride")
+        })?
+        .ok_or_else(|| ApiError::not_found("RIDE_NOT_FOUND", "Ride not found"))?;
+    let rider_id: Uuid = rider_row.try_get_by_index(0).map_err(|err| {
+        tracing::error!(error = %err, "failed to decode rider_id");
+        ApiError::internal("DB_ERROR", "Failed to advance ride")
+    })?;
+
+    // Acquire rider_active lock before locking the ride row to maintain uniform lock ordering.
+    lock_rider_active_slot(&txn, rider_id).await?;
+
     let row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -86,6 +109,10 @@ pub async fn advance_ride_stage(
             "INVALID_STATE_TRANSITION",
             format!("Invalid transition from {current} to {next}."),
         ));
+    }
+
+    if current == RideStatus::Scheduled {
+        ensure_no_other_active_ride(&txn, rider_id, Some(ride_id)).await?;
     }
 
     if current == RideStatus::Searching {

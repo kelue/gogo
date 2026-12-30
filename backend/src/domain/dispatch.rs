@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult, Statement};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
@@ -151,6 +152,75 @@ pub async fn load_ride_dto<C: ConnectionTrait>(
         })?
         .ok_or_else(|| ApiError::not_found("RIDE_NOT_FOUND", "Ride not found"))?;
     ride_dto_from_row(&row)
+}
+
+pub async fn lock_rider_active_slot(
+    txn: &DatabaseTransaction,
+    rider_id: Uuid,
+) -> Result<(), ApiError> {
+    let lock_key = format!("rider_active:{rider_id}");
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [lock_key.into()],
+    ))
+    .await
+    .map_err(|err| {
+        tracing::error!(error = %err, %rider_id, "failed to acquire rider active lock");
+        ApiError::internal("DB_ERROR", "Failed to check active rides")
+    })?;
+    Ok(())
+}
+
+pub async fn ensure_no_other_active_ride(
+    txn: &DatabaseTransaction,
+    rider_id: Uuid,
+    exclude_ride_id: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let existing = match exclude_ride_id {
+        Some(exclude_id) => {
+            txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id
+                 FROM rides
+                 WHERE rider_id = $1
+                   AND id <> $2
+                   AND status IN ('searching', 'driver_on_the_way', 'arrived', 'on_trip')
+                 LIMIT 1",
+                [rider_id.into(), exclude_id.into()],
+            ))
+            .await
+        }
+        None => {
+            txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id
+                 FROM rides
+                 WHERE rider_id = $1
+                   AND status IN ('searching', 'driver_on_the_way', 'arrived', 'on_trip')
+                 LIMIT 1",
+                [rider_id.into()],
+            ))
+            .await
+        }
+    }
+    .map_err(|err| {
+        tracing::error!(error = %err, %rider_id, "failed to check active rides");
+        ApiError::internal("DB_ERROR", "Failed to check active rides")
+    })?;
+
+    if let Some(row) = existing {
+        let active_ride_id: Uuid = row.try_get_by_index(0).map_err(|err| {
+            tracing::error!(error = %err, "failed to decode active_ride_id");
+            ApiError::internal("DB_ERROR", "Failed to check active rides")
+        })?;
+        return Err(ApiError::conflict_with_data(
+            "ACTIVE_RIDE_EXISTS",
+            "You already have an active ride.",
+            json!({ "active_ride_id": active_ride_id }),
+        ));
+    }
+    Ok(())
 }
 
 pub async fn assign_driver_locked(
