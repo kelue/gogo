@@ -127,13 +127,14 @@ pub async fn create_ride(
     validate_lagos_coords(payload.pickup_lat, payload.pickup_lng)?;
     validate_lagos_coords(payload.destination_lat, payload.destination_lng)?;
 
-    if let Some(scheduled_for) = payload.scheduled_for
-        && scheduled_for <= Utc::now()
-    {
-        return Err(ApiError::bad_request(
-            "INVALID_SCHEDULE_TIME",
-            "Scheduled pickup time must be in the future.",
-        ));
+    if let Some(scheduled_for) = payload.scheduled_for {
+        // Also re-checked inside the idempotency closure against current DB time.
+        if scheduled_for < Utc::now() + chrono::Duration::minutes(5) {
+            return Err(ApiError::unprocessable_entity(
+                "INVALID_SCHEDULE_TIME",
+                "Scheduled pickup time must be at least 5 minutes in the future.",
+            ));
+        }
     }
 
     let pickup = Coords {
@@ -158,7 +159,13 @@ pub async fn create_ride(
             let pickup_address = pickup_address.clone();
             let destination_address = destination_address.clone();
             Box::pin(async move {
-                let initial_status = if scheduled_for.is_some() {
+                let initial_status = if let Some(ts) = scheduled_for {
+                    if ts < Utc::now() + chrono::Duration::minutes(5) {
+                        return Err(ApiError::unprocessable_entity(
+                            "INVALID_SCHEDULE_TIME",
+                            "Scheduled pickup time must be at least 5 minutes in the future.",
+                        ));
+                    }
                     RideStatus::Scheduled
                 } else {
                     RideStatus::Searching
@@ -655,11 +662,343 @@ pub async fn pay_ride(
     Ok((status, Json(body)))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateScheduledRidePayload {
+    pub pickup_address: Option<String>,
+    pub pickup_lat: Option<f64>,
+    pub pickup_lng: Option<f64>,
+    pub destination_address: Option<String>,
+    pub destination_lat: Option<f64>,
+    pub destination_lng: Option<f64>,
+    pub ride_type: Option<RideType>,
+    pub scheduled_for: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportCategory {
+    UnsafeDriverBehaviour,
+    IncorrectFare,
+    VehicleProblems,
+    Other,
+}
+
+impl ReportCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UnsafeDriverBehaviour => "unsafe_driver_behaviour",
+            Self::IncorrectFare => "incorrect_fare",
+            Self::VehicleProblems => "vehicle_problems",
+            Self::Other => "other",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReportRidePayload {
+    pub category: ReportCategory,
+    pub details: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RideReportDto {
+    pub id: Uuid,
+    pub ride_id: Uuid,
+    pub reporter_user_id: Uuid,
+    pub category: String,
+    pub details: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn update_scheduled_ride(
+    State(ctx): State<AppContext>,
+    auth: AuthenticatedUser,
+    Path(raw_id): Path<String>,
+    payload: Result<Json<UpdateScheduledRidePayload>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let ride_id = parse_ride_id(&raw_id)?;
+    let Json(payload) = payload
+        .map_err(|err| ApiError::bad_request("INVALID_REQUEST", err.body_text()))?;
+
+    let pickup_any = payload.pickup_address.is_some()
+        || payload.pickup_lat.is_some()
+        || payload.pickup_lng.is_some();
+    let pickup_override = if pickup_any {
+        let (Some(addr), Some(lat), Some(lng)) = (
+            payload.pickup_address,
+            payload.pickup_lat,
+            payload.pickup_lng,
+        ) else {
+            return Err(ApiError::unprocessable_entity(
+                "INVALID_ADDRESS",
+                "Updating pickup requires pickup_address, pickup_lat, and pickup_lng.",
+            ));
+        };
+        let addr = addr.trim().to_string();
+        if addr.is_empty() {
+            return Err(ApiError::unprocessable_entity(
+                "INVALID_ADDRESS",
+                "Pickup address cannot be empty.",
+            ));
+        }
+        validate_lagos_coords(lat, lng)?;
+        Some((addr, lat, lng))
+    } else {
+        None
+    };
+
+    let dest_any = payload.destination_address.is_some()
+        || payload.destination_lat.is_some()
+        || payload.destination_lng.is_some();
+    let dest_override = if dest_any {
+        let (Some(addr), Some(lat), Some(lng)) = (
+            payload.destination_address,
+            payload.destination_lat,
+            payload.destination_lng,
+        ) else {
+            return Err(ApiError::unprocessable_entity(
+                "INVALID_ADDRESS",
+                "Updating destination requires destination_address, destination_lat, and destination_lng.",
+            ));
+        };
+        let addr = addr.trim().to_string();
+        if addr.is_empty() {
+            return Err(ApiError::unprocessable_entity(
+                "INVALID_ADDRESS",
+                "Destination address cannot be empty.",
+            ));
+        }
+        validate_lagos_coords(lat, lng)?;
+        Some((addr, lat, lng))
+    } else {
+        None
+    };
+
+    if let Some(ts) = payload.scheduled_for
+        && ts < Utc::now() + chrono::Duration::minutes(5)
+    {
+        return Err(ApiError::unprocessable_entity(
+            "INVALID_SCHEDULE_TIME",
+            "Scheduled pickup time must be at least 5 minutes in the future.",
+        ));
+    }
+
+    let txn = ctx.db.begin().await.map_err(|err| {
+        tracing::error!(error = %err, %ride_id, "failed to begin update_scheduled_ride transaction");
+        ApiError::internal("DB_ERROR", "Failed to start database transaction")
+    })?;
+
+    // Uniform lock ordering with advance_ride_stage & promote_due_scheduled_rides.
+    lock_rider_active_slot(&txn, auth.user_id).await?;
+
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT ride_type, status, pickup_address, pickup_lat, pickup_lng,
+                    destination_address, destination_lat, destination_lng, scheduled_for
+             FROM rides
+             WHERE id = $1 AND rider_id = $2
+             FOR UPDATE",
+            [ride_id.into(), auth.user_id.into()],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, %ride_id, "failed to lock scheduled ride for edit");
+            ApiError::internal("DB_ERROR", "Failed to update scheduled ride")
+        })?
+        .ok_or_else(|| ApiError::not_found("RIDE_NOT_FOUND", "Ride not found"))?;
+
+    let map_err = |err: sea_orm::DbErr| {
+        tracing::error!(error = %err, "failed to decode locked scheduled ride row");
+        ApiError::internal("DB_ERROR", "Failed to update scheduled ride")
+    };
+    let current_ride_type = RideType::parse_db(&row.try_get_by_index::<String>(0).map_err(map_err)?)?;
+    let current_status = RideStatus::parse_db(&row.try_get_by_index::<String>(1).map_err(map_err)?)?;
+    if current_status != RideStatus::Scheduled {
+        return Err(ApiError::conflict(
+            "INVALID_STATE_TRANSITION",
+            format!("Only scheduled rides can be edited (current status: {current_status})."),
+        ));
+    }
+
+    let (pickup_address, pickup_lat, pickup_lng) = match pickup_override {
+        Some(v) => v,
+        None => (
+            row.try_get_by_index(2).map_err(map_err)?,
+            row.try_get_by_index(3).map_err(map_err)?,
+            row.try_get_by_index(4).map_err(map_err)?,
+        ),
+    };
+    let (destination_address, destination_lat, destination_lng) = match dest_override {
+        Some(v) => v,
+        None => (
+            row.try_get_by_index(5).map_err(map_err)?,
+            row.try_get_by_index(6).map_err(map_err)?,
+            row.try_get_by_index(7).map_err(map_err)?,
+        ),
+    };
+    let existing_scheduled_for: Option<DateTime<Utc>> = row.try_get_by_index(8).map_err(map_err)?;
+    let scheduled_for = payload.scheduled_for.or(existing_scheduled_for);
+    let ride_type = payload.ride_type.unwrap_or(current_ride_type);
+
+    let fare = calculate_fare(
+        ride_type,
+        Coords {
+            lat: pickup_lat,
+            lng: pickup_lng,
+        },
+        Coords {
+            lat: destination_lat,
+            lng: destination_lng,
+        },
+    );
+
+    let res = txn
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE rides
+             SET ride_type = $1,
+                 pickup_address = $2,
+                 pickup_lat = $3,
+                 pickup_lng = $4,
+                 destination_address = $5,
+                 destination_lat = $6,
+                 destination_lng = $7,
+                 scheduled_for = $8,
+                 distance_km = ROUND($9::numeric, 2),
+                 base_fare_kobo = $10,
+                 discount_kobo = $11,
+                 final_fare_kobo = $12,
+                 updated_at = NOW()
+             WHERE id = $13 AND status = 'scheduled'",
+            [
+                ride_type.as_str().into(),
+                pickup_address.into(),
+                pickup_lat.into(),
+                pickup_lng.into(),
+                destination_address.into(),
+                destination_lat.into(),
+                destination_lng.into(),
+                scheduled_for.into(),
+                fare.distance_km.into(),
+                fare.base_fare_kobo.into(),
+                fare.discount_kobo.into(),
+                fare.final_fare_kobo.into(),
+                ride_id.into(),
+            ],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, %ride_id, "failed to update scheduled ride");
+            ApiError::internal("DB_ERROR", "Failed to update scheduled ride")
+        })?;
+
+    if res.rows_affected() != 1 {
+        return Err(ApiError::conflict(
+            "INVALID_STATE_TRANSITION",
+            "Ride is no longer scheduled and cannot be edited.",
+        ));
+    }
+
+    let dto = load_ride_dto(&txn, ride_id).await?;
+    txn.commit().await.map_err(|err| {
+        tracing::error!(error = %err, %ride_id, "failed to commit update_scheduled_ride transaction");
+        ApiError::internal("DB_ERROR", "Failed to update scheduled ride")
+    })?;
+
+    Ok((StatusCode::OK, Json(dto)))
+}
+
+pub async fn report_ride(
+    State(ctx): State<AppContext>,
+    auth: AuthenticatedUser,
+    Path(raw_id): Path<String>,
+    payload: Result<Json<ReportRidePayload>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let ride_id = parse_ride_id(&raw_id)?;
+    let Json(payload) = payload
+        .map_err(|err| ApiError::unprocessable_entity("INVALID_REPORT_CATEGORY", err.body_text()))?;
+
+    let details = payload
+        .details
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let access = ctx
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT r.id
+             FROM rides r
+             WHERE r.id = $1
+               AND (
+                   r.rider_id = $2
+                   OR EXISTS (
+                       SELECT 1 FROM ride_shares rs
+                       WHERE rs.ride_id = r.id
+                         AND rs.corider_user_id = $2
+                         AND rs.status = 'accepted'
+                   )
+               )",
+            [ride_id.into(), auth.user_id.into()],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, %ride_id, "failed to authorize ride report");
+            ApiError::internal("DB_ERROR", "Failed to submit ride report")
+        })?;
+
+    if access.is_none() {
+        return Err(ApiError::not_found("RIDE_NOT_FOUND", "Ride not found"));
+    }
+
+    let report_id = Uuid::new_v4();
+    let row = ctx
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO ride_reports (id, ride_id, reporter_user_id, category, details)
+             VALUES ($1, $2, $3, $4, $5)
+             RETURNING id, ride_id, reporter_user_id, category, details, created_at",
+            [
+                report_id.into(),
+                ride_id.into(),
+                auth.user_id.into(),
+                payload.category.as_str().into(),
+                details.into(),
+            ],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, %ride_id, "failed to insert ride report");
+            ApiError::internal("DB_ERROR", "Failed to submit ride report")
+        })?
+        .ok_or_else(|| ApiError::internal("DB_ERROR", "Failed to save ride report"))?;
+
+    let map_err = |err: sea_orm::DbErr| {
+        tracing::error!(error = %err, "failed to decode ride report row");
+        ApiError::internal("DB_ERROR", "Failed to submit ride report")
+    };
+    let report = RideReportDto {
+        id: row.try_get_by_index(0).map_err(map_err)?,
+        ride_id: row.try_get_by_index(1).map_err(map_err)?,
+        reporter_user_id: row.try_get_by_index(2).map_err(map_err)?,
+        category: row.try_get_by_index(3).map_err(map_err)?,
+        details: row.try_get_by_index(4).map_err(map_err)?,
+        created_at: row.try_get_by_index(5).map_err(map_err)?,
+    };
+
+    Ok((StatusCode::CREATED, Json(report)))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/rides", post(create_ride).get(list_rides))
-        .add("/rides/{id}", get(get_ride))
+        .add("/rides/{id}", get(get_ride).patch(update_scheduled_ride))
         .add("/rides/{id}/cancel", post(cancel_ride))
         .add("/rides/{id}/rate", post(rate_ride))
         .add("/rides/{id}/pay", post(pay_ride))
+        .add("/rides/{id}/report", post(report_ride))
 }

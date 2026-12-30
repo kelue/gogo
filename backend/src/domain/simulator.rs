@@ -171,8 +171,8 @@ pub async fn reset_drivers_online(db: &DatabaseConnection) -> Result<i64, ApiErr
     Ok(count)
 }
 
-async fn promote_due_scheduled_rides(db: &DatabaseConnection) {
-    let due_rows = match db
+pub async fn promote_due_scheduled_rides(db: &DatabaseConnection) -> Result<u64, ApiError> {
+    let due_rows = db
         .query_all_raw(Statement::from_string(
             DbBackend::Postgres,
             "SELECT DISTINCT ON (r.rider_id) r.id, r.rider_id
@@ -190,14 +190,12 @@ async fn promote_due_scheduled_rides(db: &DatabaseConnection) {
                 .to_string(),
         ))
         .await
-    {
-        Ok(rows) => rows,
-        Err(err) => {
+        .map_err(|err| {
             tracing::warn!(error = %err, "simulator failed to query due scheduled rides");
-            return;
-        }
-    };
+            ApiError::internal("DB_ERROR", "Failed to query due scheduled rides")
+        })?;
 
+    let mut promoted = 0u64;
     for row in due_rows {
         let (Ok(ride_id), Ok(rider_id)) = (
             row.try_get_by_index::<Uuid>(0),
@@ -237,7 +235,7 @@ async fn promote_due_scheduled_rides(db: &DatabaseConnection) {
         }
 
         // Re-check active-ride exclusivity after acquiring the lock so concurrent commits are visible.
-        if let Err(err) = txn
+        let update_res = match txn
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "UPDATE rides
@@ -257,18 +255,28 @@ async fn promote_due_scheduled_rides(db: &DatabaseConnection) {
             ))
             .await
         {
-            tracing::warn!(error = %err, %ride_id, %rider_id, "simulator failed to promote due scheduled ride");
-            continue;
-        }
+            Ok(res) => res,
+            Err(err) => {
+                tracing::warn!(error = %err, %ride_id, %rider_id, "simulator failed to promote due scheduled ride");
+                continue;
+            }
+        };
 
         if let Err(err) = txn.commit().await {
             tracing::warn!(error = %err, %ride_id, %rider_id, "simulator failed to commit promotion transaction");
+            continue;
         }
+
+        promoted += update_res.rows_affected();
     }
+
+    Ok(promoted)
 }
 
 async fn tick_active_rides(db: &DatabaseConnection, interval_secs: u64) {
-    promote_due_scheduled_rides(db).await;
+    if let Err(err) = promote_due_scheduled_rides(db).await {
+        tracing::warn!(error = %err, "simulator failed while promoting scheduled rides");
+    }
 
     let assigned_rows = match db
         .query_all_raw(Statement::from_sql_and_values(
