@@ -42,6 +42,10 @@ pub enum ApiError {
         code: String,
         message: String,
     },
+    PayloadTooLarge {
+        code: String,
+        message: String,
+    },
     Internal {
         code: String,
         message: String,
@@ -118,6 +122,13 @@ impl ApiError {
         }
     }
 
+    pub fn payload_too_large(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::PayloadTooLarge {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
     pub fn internal(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::Internal {
             code: code.into(),
@@ -144,6 +155,9 @@ impl ApiError {
             }
             Self::TooManyRequests { code, message } => {
                 (StatusCode::TOO_MANY_REQUESTS, code, message, None)
+            }
+            Self::PayloadTooLarge { code, message } => {
+                (StatusCode::PAYLOAD_TOO_LARGE, code, message, None)
             }
             Self::Internal { code, message } => {
                 (StatusCode::INTERNAL_SERVER_ERROR, code, message, None)

@@ -77,7 +77,12 @@ impl Hooks for App {
         if simulator_enabled(&ctx.config) && interval_secs > 0 {
             spawn_auto_advance_worker(ctx.db.clone(), interval_secs);
         }
+        let uploads_dir = controllers::auth::uploads_dir();
+        if let Err(err) = std::fs::create_dir_all(&uploads_dir) {
+            tracing::warn!(error = %err, path = %uploads_dir.display(), "failed to create uploads directory");
+        }
         Ok(router
+            .nest_service("/uploads", tower_http::services::ServeDir::new(uploads_dir))
             .fallback(not_found_handler)
             .method_not_allowed_fallback(method_not_allowed_handler))
     }

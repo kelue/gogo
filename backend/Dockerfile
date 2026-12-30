@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /app/target/release/gogo_backend /app/gogo_backend
 COPY --from=builder /app/config /app/config
 COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh && mkdir -p /app/uploads
 
 ENV LOCO_ENV=production
 EXPOSE 5150

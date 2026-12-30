@@ -1,6 +1,8 @@
+use std::path::PathBuf;
+
 use axum::{
     Json,
-    extract::{State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Multipart, State, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -8,20 +10,28 @@ use axum::{
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, controller::Routes};
 use sea_orm::{
-    ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult, SqlErr, Statement,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::common::{
-    auth::{
-        AuthenticatedUser, OTP_MAX_FAILED_ATTEMPTS, OTP_RATE_LIMIT_MAX_REQUESTS,
-        OTP_RATE_LIMIT_WINDOW_SECONDS, OTP_TTL_SECONDS, constant_time_eq, dev_otp_config,
-        generate_otp_code, hash_otp_code, issue_jwt, jwt_config, normalize_email, normalize_phone,
+use crate::{
+    common::{
+        auth::{
+            AuthenticatedUser, OTP_MAX_FAILED_ATTEMPTS, OTP_RATE_LIMIT_MAX_REQUESTS,
+            OTP_RATE_LIMIT_WINDOW_SECONDS, OTP_TTL_SECONDS, constant_time_eq, dev_otp_config,
+            generate_otp_code, hash_otp_code, issue_jwt, jwt_config, normalize_email,
+            normalize_phone,
+        },
+        error::ApiError,
     },
-    error::ApiError,
+    domain::password::{hash_password, validate_password_rules, verify_password},
 };
+
+const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
+const AVATAR_BODY_LIMIT_BYTES: usize = 6 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub struct OtpRequestPayload {
@@ -34,6 +44,28 @@ pub struct OtpVerifyPayload {
     pub channel: String,
     pub identifier: String,
     pub code: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailLoginPayload {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CompleteProfilePayload {
+    pub full_name: String,
+    pub email: Option<String>,
+    pub password: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatchMePayload {
+    pub full_name: Option<String>,
+    pub email: Option<String>,
+    pub default_payment_method: Option<String>,
+    pub card_display_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -373,6 +405,431 @@ pub async fn verify_otp(
     ))
 }
 
+pub async fn login_email(
+    State(ctx): State<AppContext>,
+    payload: Result<Json<EmailLoginPayload>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let payload = extract_json(payload)?;
+    let email = normalize_email(&payload.email)?;
+    if payload.password.is_empty() {
+        return Err(ApiError::unauthorized(
+            "INVALID_CREDENTIALS",
+            "Invalid email or password.",
+        ));
+    }
+
+    let (jwt_secret, jwt_exp) = jwt_config(&ctx.config)?;
+
+    let sql = format!("SELECT {USER_DTO_COLUMNS}, password_hash FROM users WHERE email = $1");
+    let row = ctx
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            [email.into()],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "failed to load user for email login");
+            ApiError::internal("DB_ERROR", "Failed to sign in")
+        })?;
+
+    let Some(row) = row else {
+        return Err(ApiError::unauthorized(
+            "INVALID_CREDENTIALS",
+            "Invalid email or password.",
+        ));
+    };
+
+    let stored_hash: Option<String> = row.try_get_by_index(10).map_err(|err| {
+        tracing::error!(error = %err, "failed to decode password hash");
+        ApiError::internal("DB_ERROR", "Failed to sign in")
+    })?;
+    let Some(stored_hash) = stored_hash else {
+        return Err(ApiError::unauthorized(
+            "INVALID_CREDENTIALS",
+            "Invalid email or password.",
+        ));
+    };
+
+    if !verify_password(&payload.password, &stored_hash) {
+        return Err(ApiError::unauthorized(
+            "INVALID_CREDENTIALS",
+            "Invalid email or password.",
+        ));
+    }
+
+    let user = user_dto_from_row(&row)?;
+    let token = issue_jwt(&jwt_secret, user.id, jwt_exp)?;
+
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "token": token,
+            "user": user
+        })),
+    ))
+}
+
+fn is_email_unique_violation(err: &sea_orm::DbErr) -> bool {
+    matches!(
+        err.sql_err(),
+        Some(SqlErr::UniqueConstraintViolation(ref msg)) if msg.contains("email")
+    )
+}
+
+fn validate_payment_method(method: &str) -> Result<&'static str, ApiError> {
+    match method.trim().to_ascii_lowercase().as_str() {
+        "cash" => Ok("cash"),
+        "bank_transfer" => Ok("bank_transfer"),
+        "ussd" => Ok("ussd"),
+        "card" => Ok("card"),
+        _ => Err(ApiError::unprocessable_entity(
+            "INVALID_PAYMENT_METHOD",
+            "Payment method must be cash, bank_transfer, ussd, or card.",
+        )),
+    }
+}
+
+fn validate_card_display_label(raw: &str) -> Result<String, ApiError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::unprocessable_entity(
+            "INVALID_CARD_LABEL",
+            "Card label cannot be empty.",
+        ));
+    }
+    let stripped: String = trimmed
+        .chars()
+        .filter(|c| *c != ' ' && *c != '-')
+        .collect();
+    let total_digits = stripped.chars().filter(|c| c.is_ascii_digit()).count();
+    let mut run = 0usize;
+    let mut max_run = 0usize;
+    for ch in stripped.chars() {
+        if ch.is_ascii_digit() {
+            run += 1;
+            max_run = max_run.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    if (13..=19).contains(&max_run) || (13..=19).contains(&total_digits) {
+        return Err(ApiError::unprocessable_entity(
+            "INVALID_CARD_LABEL",
+            "Do not enter a raw card number. Use a masked label like 'Mock Visa •••• 4242'.",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn sniff_avatar_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("png")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+pub fn uploads_dir() -> PathBuf {
+    std::env::var("UPLOADS_DIR")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("uploads"))
+}
+
+pub async fn complete_profile(
+    State(ctx): State<AppContext>,
+    auth: AuthenticatedUser,
+    payload: Result<Json<CompleteProfilePayload>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let payload = extract_json(payload)?;
+    let full_name = payload.full_name.trim().to_string();
+    if full_name.is_empty() {
+        return Err(ApiError::unprocessable_entity(
+            "INVALID_NAME",
+            "Full name is required.",
+        ));
+    }
+
+    let normalized_email = match payload.email.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(normalize_email(raw)?),
+        None => None,
+    };
+
+    let password_hash = match payload.password.as_deref().filter(|s| !s.is_empty()) {
+        Some(pw) => {
+            validate_password_rules(pw)?;
+            Some(hash_password(pw)?)
+        }
+        None => None,
+    };
+
+    if let Some(ref email) = normalized_email {
+        let collision = ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM users WHERE email = $1 AND id <> $2",
+                [email.clone().into(), auth.user_id.into()],
+            ))
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "failed to check email uniqueness");
+                ApiError::internal("DB_ERROR", "Failed to update profile")
+            })?;
+        if collision.is_some() {
+            return Err(ApiError::conflict(
+                "EMAIL_ALREADY_IN_USE",
+                "This email address is already associated with another GoGo account.",
+            ));
+        }
+    }
+
+    let sql = format!(
+        "UPDATE users
+         SET full_name = $1,
+             email = COALESCE($2, email),
+             password_hash = COALESCE($3, password_hash),
+             updated_at = NOW()
+         WHERE id = $4
+         RETURNING {USER_DTO_COLUMNS}"
+    );
+    let row = ctx
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            [
+                full_name.into(),
+                normalized_email.into(),
+                password_hash.into(),
+                auth.user_id.into(),
+            ],
+        ))
+        .await
+        .map_err(|err| {
+            if is_email_unique_violation(&err) {
+                return ApiError::conflict(
+                    "EMAIL_ALREADY_IN_USE",
+                    "This email address is already associated with another GoGo account.",
+                );
+            }
+            tracing::error!(error = %err, user_id = %auth.user_id, "failed to complete profile");
+            ApiError::internal("DB_ERROR", "Failed to update profile")
+        })?
+        .ok_or_else(|| ApiError::unauthorized("UNAUTHORIZED", "User account not found"))?;
+
+    Ok((StatusCode::OK, Json(user_dto_from_row(&row)?)))
+}
+
+pub async fn patch_me(
+    State(ctx): State<AppContext>,
+    auth: AuthenticatedUser,
+    payload: Result<Json<PatchMePayload>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Json(payload) = payload
+        .map_err(|err| ApiError::unprocessable_entity("INVALID_PROFILE_UPDATE", err.body_text()))?;
+
+    let full_name = match payload.full_name {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(ApiError::unprocessable_entity(
+                    "INVALID_NAME",
+                    "Full name cannot be empty.",
+                ));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+
+    let email = match payload.email {
+        Some(raw) => Some(normalize_email(&raw)?),
+        None => None,
+    };
+
+    let default_payment_method = match payload.default_payment_method {
+        Some(raw) => Some(validate_payment_method(&raw)?.to_string()),
+        None => None,
+    };
+
+    let card_display_label = match payload.card_display_label {
+        Some(raw) => Some(validate_card_display_label(&raw)?),
+        None => None,
+    };
+
+    if let Some(ref email_val) = email {
+        let collision = ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM users WHERE email = $1 AND id <> $2",
+                [email_val.clone().into(), auth.user_id.into()],
+            ))
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "failed to check email uniqueness");
+                ApiError::internal("DB_ERROR", "Failed to update profile")
+            })?;
+        if collision.is_some() {
+            return Err(ApiError::conflict(
+                "EMAIL_ALREADY_IN_USE",
+                "This email address is already associated with another GoGo account.",
+            ));
+        }
+    }
+
+    let sql = format!(
+        "UPDATE users
+         SET full_name = COALESCE($1, full_name),
+             email = COALESCE($2, email),
+             default_payment_method = COALESCE($3, default_payment_method),
+             card_display_label = COALESCE($4, card_display_label),
+             updated_at = NOW()
+         WHERE id = $5
+         RETURNING {USER_DTO_COLUMNS}"
+    );
+    let row = ctx
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            [
+                full_name.into(),
+                email.into(),
+                default_payment_method.into(),
+                card_display_label.into(),
+                auth.user_id.into(),
+            ],
+        ))
+        .await
+        .map_err(|err| {
+            if is_email_unique_violation(&err) {
+                return ApiError::conflict(
+                    "EMAIL_ALREADY_IN_USE",
+                    "This email address is already associated with another GoGo account.",
+                );
+            }
+            tracing::error!(error = %err, user_id = %auth.user_id, "failed to patch user profile");
+            ApiError::internal("DB_ERROR", "Failed to update profile")
+        })?
+        .ok_or_else(|| ApiError::unauthorized("UNAUTHORIZED", "User account not found"))?;
+
+    Ok((StatusCode::OK, Json(user_dto_from_row(&row)?)))
+}
+
+pub async fn upload_avatar(
+    State(ctx): State<AppContext>,
+    auth: AuthenticatedUser,
+    mut multipart: Multipart,
+) -> Result<impl IntoResponse, ApiError> {
+    let mut avatar_bytes: Option<Vec<u8>> = None;
+
+    loop {
+        let next_field = multipart.next_field().await.map_err(|err| {
+            if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiError::payload_too_large(
+                    "AVATAR_TOO_LARGE",
+                    "Profile picture must be 5 MB or smaller.",
+                )
+            } else {
+                ApiError::bad_request("INVALID_AVATAR", err.body_text())
+            }
+        })?;
+
+        let Some(mut field) = next_field else {
+            break;
+        };
+        if field.name() != Some("avatar") {
+            continue;
+        }
+
+        let mut data = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(|err| {
+            if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiError::payload_too_large(
+                    "AVATAR_TOO_LARGE",
+                    "Profile picture must be 5 MB or smaller.",
+                )
+            } else {
+                ApiError::bad_request("INVALID_AVATAR", err.body_text())
+            }
+        })? {
+            if data.len().saturating_add(chunk.len()) > MAX_AVATAR_BYTES {
+                return Err(ApiError::payload_too_large(
+                    "AVATAR_TOO_LARGE",
+                    "Profile picture must be 5 MB or smaller.",
+                ));
+            }
+            data.extend_from_slice(&chunk);
+        }
+
+        avatar_bytes = Some(data);
+        break;
+    }
+
+    let bytes = avatar_bytes
+        .ok_or_else(|| ApiError::bad_request("MISSING_AVATAR", "Please attach an image in the 'avatar' field."))?;
+    if bytes.is_empty() {
+        return Err(ApiError::bad_request(
+            "INVALID_AVATAR_TYPE",
+            "Uploaded avatar file is empty.",
+        ));
+    }
+
+    let ext = sniff_avatar_extension(&bytes).ok_or_else(|| {
+        ApiError::bad_request(
+            "INVALID_AVATAR_TYPE",
+            "Only JPEG, PNG, and WebP images are supported.",
+        )
+    })?;
+
+    let dir = uploads_dir();
+    tokio::fs::create_dir_all(&dir).await.map_err(|err| {
+        tracing::error!(error = %err, path = %dir.display(), "failed to create uploads directory");
+        ApiError::internal("UPLOAD_ERROR", "Failed to save profile picture")
+    })?;
+
+    let filename = format!("{}.{}", Uuid::new_v4(), ext);
+    let file_path = dir.join(&filename);
+    tokio::fs::write(&file_path, &bytes).await.map_err(|err| {
+        tracing::error!(error = %err, path = %file_path.display(), "failed to write avatar file");
+        ApiError::internal("UPLOAD_ERROR", "Failed to save profile picture")
+    })?;
+
+    let avatar_url = format!("/uploads/{filename}");
+    let sql = format!(
+        "UPDATE users
+         SET avatar_url = $1,
+             updated_at = NOW()
+         WHERE id = $2
+         RETURNING {USER_DTO_COLUMNS}"
+    );
+    let row = ctx
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            [avatar_url.into(), auth.user_id.into()],
+        ))
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, user_id = %auth.user_id, "failed to save avatar_url");
+            ApiError::internal("DB_ERROR", "Failed to save profile picture")
+        })?
+        .ok_or_else(|| ApiError::unauthorized("UNAUTHORIZED", "User account not found"))?;
+
+    Ok((StatusCode::OK, Json(user_dto_from_row(&row)?)))
+}
+
 pub async fn me(
     State(ctx): State<AppContext>,
     auth: AuthenticatedUser,
@@ -399,5 +856,11 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/auth/otp/request", post(request_otp))
         .add("/auth/otp/verify", post(verify_otp))
-        .add("/me", get(me))
+        .add("/auth/login/email", post(login_email))
+        .add("/auth/complete-profile", post(complete_profile))
+        .add("/me", get(me).patch(patch_me))
+        .add(
+            "/me/avatar",
+            post(upload_avatar).layer(DefaultBodyLimit::max(AVATAR_BODY_LIMIT_BYTES)),
+        )
 }

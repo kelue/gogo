@@ -223,16 +223,20 @@ impl<F: Future> Future for WithDispatch<F> {
     }
 }
 
+static OTP_CAPTURE_MUTEX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn request_otp_capturing_code(
     app: axum::Router,
     channel: &str,
     identifier: &str,
     expected_normalized: &str,
 ) -> ((StatusCode, Value), Option<String>) {
+    let _guard = OTP_CAPTURE_MUTEX.lock().await;
     let layer = OtpCaptureLayer::default();
     let captured = layer.captured.clone();
     let subscriber = tracing_subscriber::registry().with(layer);
     let dispatch = Dispatch::new(subscriber);
+    tracing::callsite::rebuild_interest_cache();
 
     let res = WithDispatch {
         dispatch,

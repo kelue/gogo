@@ -1307,6 +1307,7 @@ dependencies = [
 name = "gogo_backend"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -1322,6 +1323,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tower",
+ "tower-http",
  "tracing",
  "tracing-subscriber",
  "uuid",
