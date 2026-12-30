@@ -14,6 +14,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { Button, useToast } from '../../components/ui';
 import { ApiClientError, apiFetch, resolveApiBaseUrl } from '../../lib/apiClient';
+import {
+  buildAvatarFormData,
+  decodeBase64ToUint8Array,
+} from '../../lib/avatarUpload';
 import type { UserDto } from '../../lib/types';
 import { useAuthStore } from '../../store/authStore';
 import { tokens } from '../../theme/tokens';
@@ -79,22 +83,15 @@ export default function ProfilePhotoScreen() {
     setLocalUri(asset.uri);
     setUploading(true);
     try {
-      const formData = new FormData();
-      const mimeType =
-        asset.mimeType && asset.mimeType.startsWith('image/')
-          ? asset.mimeType
-          : 'image/jpeg';
-      const ext =
-        mimeType === 'image/png'
-          ? 'png'
-          : mimeType === 'image/webp'
-            ? 'webp'
-            : 'jpg';
-      formData.append('avatar', {
-        uri: asset.uri,
-        name: asset.fileName ?? `avatar.${ext}`,
-        type: mimeType,
-      } as unknown as Blob);
+      const bytes = asset.base64
+        ? decodeBase64ToUint8Array(asset.base64)
+        : new Uint8Array(await (await fetch(asset.uri)).arrayBuffer());
+
+      const formData = buildAvatarFormData({
+        bytes,
+        mimeType: asset.mimeType,
+        fileName: asset.fileName,
+      });
 
       const updated = await apiFetch<UserDto>('/api/v1/me/avatar', {
         method: 'POST',
@@ -103,10 +100,13 @@ export default function ProfilePhotoScreen() {
       setUser(updated);
       toast.show('Profile picture uploaded.', 'success');
     } catch (err) {
+      setLocalUri(null);
       const msg =
         err instanceof ApiClientError
           ? err.message
-          : 'Could not upload profile picture.';
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Could not upload profile picture.';
       toast.show(msg, 'error');
     } finally {
       setUploading(false);
@@ -124,6 +124,7 @@ export default function ProfilePhotoScreen() {
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.8,
+      base64: true,
     });
     if (!result.canceled && result.assets[0]) {
       await uploadAsset(result.assets[0]);
@@ -141,6 +142,7 @@ export default function ProfilePhotoScreen() {
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.8,
+      base64: true,
     });
     if (!result.canceled && result.assets[0]) {
       await uploadAsset(result.assets[0]);

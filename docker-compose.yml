@@ -34,6 +34,9 @@ services:
       ENABLE_SIMULATOR: ${ENABLE_SIMULATOR:-true}
       SIMULATOR_AUTO_ADVANCE_SECS: ${SIMULATOR_AUTO_ADVANCE_SECS:-8}
       RUN_SEED_ON_START: ${RUN_SEED_ON_START:-true}
+    volumes:
+      - gogo_uploads:/app/uploads
 
 volumes:
   gogo_pgdata:
+  gogo_uploads:

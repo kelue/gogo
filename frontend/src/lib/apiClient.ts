@@ -232,6 +232,12 @@ export async function apiFetch<T>(
     if (err instanceof ApiClientError) {
       throw err;
     }
+    if (
+      err instanceof Error &&
+      /Unsupported (FormDataPart|BodyInit)/i.test(err.message)
+    ) {
+      throw new ApiClientError(0, 'CLIENT_ERROR', err.message);
+    }
     const isAbort =
       Boolean(controller?.signal.aborted) ||
       (err instanceof Error && err.name === 'AbortError');

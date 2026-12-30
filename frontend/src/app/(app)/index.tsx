@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Modal,
@@ -16,7 +16,8 @@ import { RideMap } from '../../components/RideMap';
 import { ShareRequestCard } from '../../components/ShareRequestCard';
 import { MapFadeOverlay } from '../../components/booking/MapFadeOverlay';
 import { useToast } from '../../components/ui';
-import { API_BASE_URL, ApiClientError, apiFetch } from '../../lib/apiClient';
+import { ApiClientError, apiFetch, resolveApiBaseUrl } from '../../lib/apiClient';
+import { getUserInitials } from '../../lib/avatarUpload';
 import { formatE164ForDisplay } from '../../lib/phone';
 import type {
   AcceptShareResponse,
@@ -32,7 +33,6 @@ import {
 } from '../../store/bookingStore';
 import { tokens } from '../../theme/tokens';
 
-const USER_AVATAR_FALLBACK = require('../../../assets/figma/booking/user-avatar.png');
 const ICON_CAR = require('../../../assets/figma/booking/icon-car.png');
 const ICON_PACKAGE = require('../../../assets/figma/booking/icon-package.png');
 const ICON_TRUCK = require('../../../assets/figma/booking/icon-truck.png');
@@ -81,6 +81,7 @@ export default function HomeHubScreen() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [selectedShare, setSelectedShare] =
     useState<IncomingSharePreviewDto | null>(null);
   const [shareActionLoading, setShareActionLoading] = useState(false);
@@ -113,14 +114,23 @@ export default function HomeHubScreen() {
     return trimmed.split(/\s+/)[0] || 'there';
   }, [user?.full_name]);
 
-  const avatarSource = useMemo(() => {
+  const avatarUri = useMemo(() => {
     const url = user?.avatar_url?.trim();
-    if (!url) return USER_AVATAR_FALLBACK;
+    if (!url) return null;
     if (url.startsWith('http://') || url.startsWith('https://')) {
-      return { uri: url };
+      return url;
     }
-    return { uri: `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}` };
+    return `${resolveApiBaseUrl()}${url.startsWith('/') ? '' : '/'}${url}`;
   }, [user?.avatar_url]);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [avatarUri]);
+
+  const userInitials = useMemo(
+    () => getUserInitials(user?.full_name),
+    [user?.full_name],
+  );
 
   const userIdentifier = user?.phone
     ? formatE164ForDisplay(user.phone)
@@ -260,11 +270,21 @@ export default function HomeHubScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <Image
-              source={avatarSource}
-              style={styles.avatarImage}
-              resizeMode="cover"
-            />
+            {avatarUri && !avatarLoadError ? (
+              <Image
+                source={{ uri: avatarUri }}
+                style={styles.avatarImage}
+                resizeMode="cover"
+                onError={() => setAvatarLoadError(true)}
+              />
+            ) : (
+              <View
+                testID="home-avatar-initials"
+                style={styles.avatarInitialsCircle}
+              >
+                <Text style={styles.avatarInitialsText}>{userInitials}</Text>
+              </View>
+            )}
           </Pressable>
         </View>
 
@@ -394,11 +414,23 @@ export default function HomeHubScreen() {
             style={styles.profileBackdrop}
           />
           <View style={styles.profileCard}>
-            <Image
-              source={avatarSource}
-              style={styles.profileAvatarLarge}
-              resizeMode="cover"
-            />
+            {avatarUri && !avatarLoadError ? (
+              <Image
+                source={{ uri: avatarUri }}
+                style={styles.profileAvatarLarge}
+                resizeMode="cover"
+                onError={() => setAvatarLoadError(true)}
+              />
+            ) : (
+              <View
+                testID="profile-avatar-initials"
+                style={styles.profileAvatarInitials}
+              >
+                <Text style={styles.profileAvatarInitialsText}>
+                  {userInitials}
+                </Text>
+              </View>
+            )}
             <Text style={styles.profileName}>
               {user?.full_name?.trim() || 'GoGo Rider'}
             </Text>
@@ -488,6 +520,20 @@ const styles = StyleSheet.create({
   avatarImage: {
     width: 37,
     height: 37,
+  },
+  avatarInitialsCircle: {
+    width: 37,
+    height: 37,
+    borderRadius: 18.5,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitialsText: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: 13,
+    lineHeight: 16,
+    color: '#FFFFFF',
   },
   activeBanner: {
     backgroundColor: '#000000',
@@ -656,6 +702,21 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     backgroundColor: '#EEEEEE',
     marginBottom: 4,
+  },
+  profileAvatarInitials: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  profileAvatarInitialsText: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: 22,
+    lineHeight: 26,
+    color: '#FFFFFF',
   },
   profileName: {
     fontFamily: tokens.fonts.semibold,
