@@ -65,7 +65,8 @@ impl Hooks for App {
             .add_route(controllers::auth::routes())
             .add_route(controllers::locations::routes())
             .add_route(controllers::fares::routes())
-            .add_route(controllers::rides::routes());
+            .add_route(controllers::rides::routes())
+            .add_route(controllers::shares::routes());
         if simulator_enabled(&ctx.config) {
             routes = routes.add_route(controllers::dev::routes());
         }

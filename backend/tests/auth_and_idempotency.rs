@@ -1,12 +1,9 @@
 use std::{
-    future::Future,
     path::Path,
-    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    task::{Context, Poll},
     time::Duration,
 };
 
@@ -33,8 +30,7 @@ use serde_json::{Value, json};
 use tokio::task::JoinSet;
 use tower::ServiceExt;
 use tracing::{
-    Dispatch, Event, Subscriber,
-    dispatcher::with_default,
+    Event, Subscriber,
     field::{Field, Visit},
 };
 use tracing_subscriber::{Layer, layer::Context as LayerContext, prelude::*};
@@ -209,21 +205,16 @@ impl<S: Subscriber> Layer<S> for OtpCaptureLayer {
     }
 }
 
-struct WithDispatch<F> {
-    dispatch: Dispatch,
-    inner: Pin<Box<F>>,
+static GLOBAL_OTP_CAPTURE: std::sync::OnceLock<OtpCaptureLayer> = std::sync::OnceLock::new();
+
+fn global_otp_capture() -> &'static OtpCaptureLayer {
+    GLOBAL_OTP_CAPTURE.get_or_init(|| {
+        let layer = OtpCaptureLayer::default();
+        let subscriber = tracing_subscriber::registry().with(layer.clone());
+        let _ = tracing::subscriber::set_global_default(subscriber);
+        layer
+    })
 }
-
-impl<F: Future> Future for WithDispatch<F> {
-    type Output = F::Output;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let dispatch = self.dispatch.clone();
-        with_default(&dispatch, || self.inner.as_mut().poll(cx))
-    }
-}
-
-static OTP_CAPTURE_MUTEX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn request_otp_capturing_code(
     app: axum::Router,
@@ -231,27 +222,20 @@ async fn request_otp_capturing_code(
     identifier: &str,
     expected_normalized: &str,
 ) -> ((StatusCode, Value), Option<String>) {
-    let _guard = OTP_CAPTURE_MUTEX.lock().await;
-    let layer = OtpCaptureLayer::default();
-    let captured = layer.captured.clone();
-    let subscriber = tracing_subscriber::registry().with(layer);
-    let dispatch = Dispatch::new(subscriber);
-    tracing::callsite::rebuild_interest_cache();
-
-    let res = WithDispatch {
-        dispatch,
-        inner: Box::pin(post_json(
-            app,
-            "/api/v1/auth/otp/request",
-            json!({ "channel": channel, "identifier": identifier }),
-        )),
-    }
+    let layer = global_otp_capture();
+    let res = post_json(
+        app,
+        "/api/v1/auth/otp/request",
+        json!({ "channel": channel, "identifier": identifier }),
+    )
     .await;
 
-    let code = captured
+    let code = layer
+        .captured
         .lock()
         .unwrap()
         .iter()
+        .rev()
         .find(|(id, _)| id == expected_normalized)
         .map(|(_, code)| code.clone());
     (res, code)
