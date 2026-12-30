@@ -26,3 +26,7 @@ auth:
 
 workers:
   mode: ForegroundBlocking
+
+settings:
+  enable_dev_otp: <%= get_env(name="ENABLE_DEV_OTP", default="true") %>
+  dev_otp_code: "<%= get_env(name="DEV_OTP_CODE", default="1234") %>"

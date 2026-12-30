@@ -57,6 +57,7 @@ impl Hooks for App {
         AppRoutes::empty()
             .prefix("/api/v1")
             .add_route(controllers::health::routes())
+            .add_route(controllers::auth::routes())
     }
 
     async fn after_routes(router: AxumRouter, _ctx: &AppContext) -> Result<AxumRouter> {
