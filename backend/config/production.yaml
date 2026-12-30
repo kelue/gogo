@@ -31,3 +31,5 @@ workers:
 settings:
   enable_dev_otp: <%= get_env(name="ENABLE_DEV_OTP", default="false") %>
   dev_otp_code: "<%= get_env(name="DEV_OTP_CODE", default="") %>"
+  enable_simulator: <%= get_env(name="ENABLE_SIMULATOR", default="false") %>
+  simulator_auto_advance_secs: <%= get_env(name="SIMULATOR_AUTO_ADVANCE_SECS", default="0") %>

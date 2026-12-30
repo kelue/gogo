@@ -14,7 +14,12 @@ use loco_rs::{
 };
 pub use migration::Migrator;
 
-use crate::{common::error::not_found_handler, controllers, fixtures};
+use crate::{
+    common::error::not_found_handler,
+    controllers,
+    domain::simulator::{simulator_auto_advance_secs, simulator_enabled, spawn_auto_advance_worker},
+    fixtures,
+};
 
 pub struct SeedTask;
 
@@ -53,14 +58,25 @@ impl Hooks for App {
         create_app::<Self, Migrator>(mode, environment, config).await
     }
 
-    fn routes(_ctx: &AppContext) -> AppRoutes {
-        AppRoutes::empty()
+    fn routes(ctx: &AppContext) -> AppRoutes {
+        let mut routes = AppRoutes::empty()
             .prefix("/api/v1")
             .add_route(controllers::health::routes())
             .add_route(controllers::auth::routes())
+            .add_route(controllers::locations::routes())
+            .add_route(controllers::fares::routes())
+            .add_route(controllers::rides::routes());
+        if simulator_enabled(&ctx.config) {
+            routes = routes.add_route(controllers::dev::routes());
+        }
+        routes
     }
 
-    async fn after_routes(router: AxumRouter, _ctx: &AppContext) -> Result<AxumRouter> {
+    async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        let interval_secs = simulator_auto_advance_secs(&ctx.config);
+        if simulator_enabled(&ctx.config) && interval_secs > 0 {
+            spawn_auto_advance_worker(ctx.db.clone(), interval_secs);
+        }
         Ok(router.fallback(not_found_handler))
     }
 
