@@ -187,6 +187,14 @@ export default function RideDetailsScreen() {
     }
   };
 
+  const handleBackToMyRides = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/my-rides' as never);
+    }
+  };
+
   const isScheduled = ride?.status === 'scheduled';
 
   return (
@@ -196,7 +204,8 @@ export default function RideDetailsScreen() {
         <Pressable
           testID="ride-details-back"
           accessibilityRole="button"
-          onPress={() => router.back()}
+          onPress={handleBackToMyRides}
+          hitSlop={10}
           style={({ pressed }) => [styles.backRow, pressed && styles.pressed]}
         >
           <BackArrow />
@@ -434,13 +443,37 @@ export default function RideDetailsScreen() {
                   }}
                   style={styles.fullWidth}
                 />
+                <Pressable
+                  testID="ride-details-back-to-list"
+                  accessibilityRole="button"
+                  onPress={handleBackToMyRides}
+                  style={({ pressed }) => [
+                    styles.backToListWrap,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.backToListText}>Back to My Rides</Text>
+                </Pressable>
               </View>
             ) : (
-              <Button
-                title="View Live Ride"
-                onPress={() => router.push(`/ride/${ride.id}` as never)}
-                style={styles.fullWidth}
-              />
+              <View style={styles.footerButtons}>
+                <Button
+                  title="View Live Ride"
+                  onPress={() => router.push(`/ride/${ride.id}` as never)}
+                  style={styles.fullWidth}
+                />
+                <Pressable
+                  testID="ride-details-back-to-list"
+                  accessibilityRole="button"
+                  onPress={handleBackToMyRides}
+                  style={({ pressed }) => [
+                    styles.backToListWrap,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.backToListText}>Back to My Rides</Text>
+                </Pressable>
+              </View>
             )}
           </View>
 
@@ -641,5 +674,16 @@ const styles = StyleSheet.create({
   fullWidth: {
     width: '100%',
     height: 48,
+  },
+  backToListWrap: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  backToListText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 18,
+    color: '#636363',
+    textDecorationLine: 'underline',
   },
 });

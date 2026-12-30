@@ -167,7 +167,7 @@ export default function MyRidesScreen() {
 
   const handleOpenRide = (ride: RideDto) => {
     if (ride.status === 'finished') {
-      router.push(`/ride/${ride.id}` as never);
+      router.push(`/ride/${ride.id}?from=my-rides` as never);
     }
   };
 

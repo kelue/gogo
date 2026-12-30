@@ -74,6 +74,20 @@ function formatCountdown(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function BackArrowIcon() {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M19 12H5M12 19L5 12L12 5"
+        stroke="#000000"
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 function FigmaStarIcon({ filled }: { filled: boolean }) {
   return (
     <Svg width={48} height={48} viewBox="0 0 48 48" fill="none">
@@ -183,10 +197,15 @@ export default function ActiveRideScreen() {
   const insets = useSafeAreaInsets();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    id?: string | string[];
+    from?: string | string[];
+  }>();
   const currentUser = useAuthStore((state) => state.user);
 
   const rideId = Array.isArray(params.id) ? params.id[0] : params.id;
+  const fromParam = Array.isArray(params.from) ? params.from[0] : params.from;
+  const openedFromMyRides = fromParam === 'my-rides';
 
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === 'active',
@@ -341,6 +360,14 @@ export default function ActiveRideScreen() {
 
   const handleGoHome = () => {
     router.replace('/(app)' as never);
+  };
+
+  const handleBackToMyRides = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/my-rides' as never);
+    }
   };
 
   const handleCallDriver = () => {
@@ -639,8 +666,31 @@ export default function ActiveRideScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.flex}
         >
+          {openedFromMyRides ? (
+            <View style={styles.finishedTopBar}>
+              <Pressable
+                testID="finished-back-to-rides-top"
+                accessibilityRole="button"
+                accessibilityLabel="Back to My Rides"
+                onPress={handleBackToMyRides}
+                hitSlop={10}
+                style={({ pressed }) => [
+                  styles.finishedBackRow,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <BackArrowIcon />
+                <Text style={styles.finishedBackText}>Back to My Rides</Text>
+              </Pressable>
+              <Text style={styles.finishedEyebrow}>Ride Details</Text>
+            </View>
+          ) : null}
+
           <ScrollView
-            contentContainerStyle={styles.finishedScrollContent}
+            contentContainerStyle={[
+              styles.finishedScrollContent,
+              openedFromMyRides && styles.finishedScrollContentFromList,
+            ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
@@ -807,7 +857,60 @@ export default function ActiveRideScreen() {
               { paddingBottom: Math.max(insets.bottom + 20, 28) },
             ]}
           >
-            {!isPaid && isOwner ? (
+            {openedFromMyRides ? (
+              !isPaid && isOwner ? (
+                <>
+                  <Pressable
+                    testID="proceed-to-payment-button"
+                    accessibilityRole="button"
+                    accessibilityLabel="Proceed to Payment"
+                    onPress={handleProceedToPayment}
+                    style={({ pressed }) => [
+                      styles.blackPillBtn,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.blackPillText}>Proceed to Payment</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="finished-back-to-rides-button"
+                    accessibilityRole="button"
+                    onPress={handleBackToMyRides}
+                    style={({ pressed }) => [
+                      styles.backHomeLinkWrap,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.backHomeLinkText}>Back to My Rides</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <Pressable
+                    testID="finished-back-to-rides-button"
+                    accessibilityRole="button"
+                    onPress={handleBackToMyRides}
+                    style={({ pressed }) => [
+                      styles.blackPillBtn,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.blackPillText}>Back to My Rides</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="finished-back-home-button"
+                    accessibilityRole="button"
+                    onPress={handleGoHome}
+                    style={({ pressed }) => [
+                      styles.backHomeLinkWrap,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.backHomeLinkText}>Back to Home</Text>
+                  </Pressable>
+                </>
+              )
+            ) : !isPaid && isOwner ? (
               <>
                 <Pressable
                   testID="proceed-to-payment-button"
@@ -1424,10 +1527,38 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
   },
+  finishedTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 24,
+    paddingTop: 18,
+    paddingBottom: 14,
+  },
+  finishedBackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  finishedBackText: {
+    fontFamily: tokens.fonts.bold,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#000000',
+  },
+  finishedEyebrow: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    lineHeight: 20,
+    color: '#636363',
+  },
   finishedScrollContent: {
     paddingHorizontal: 24,
     paddingTop: 24,
     paddingBottom: 24,
+  },
+  finishedScrollContentFromList: {
+    paddingTop: 8,
   },
   finishedHeroTitle: {
     marginTop: 38,
