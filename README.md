@@ -2,8 +2,7 @@
 
 Rider-facing ride-booking MVP built as a monorepo with a **Rust (`loco.rs` + SeaORM + PostgreSQL 16)** backend and a **React Native (Expo SDK 58 + TypeScript + Expo Router)** mobile app.
 
-> **Status:** **Wave 1 (Core MVP)** is live on `main` — phone + 4-digit OTP login, Lagos pickup/destination & ride-type selection, live 5-stage trip lifecycle with concurrency & idempotency enforcement, rating & payment, and `My Rides` history.  
-> Wave 2 (splash/onboarding, email login, account creation, profile photo & payment setup, scheduling, two-rider ride sharing, and ride reporting) is planned next.
+> **Status:** **Wave 1 + Wave 2 (Full MVP)** complete — splash & 3-slide onboarding, phone/email OTP & email+password login, post-OTP account creation with live password rules, profile picture upload & safe payment preferences, Lagos booking, ride scheduling/editing/cancelling, live 5-stage trip lifecycle, real two-rider `Gogo Share` (+ simulator & 25% discount), ride reporting, rating & payment, and `My Rides` history.
 
 ---
 
@@ -103,30 +102,33 @@ Pick your target:
 
 ---
 
-## Walkthrough: Playing Around With Wave 1
+## Walkthrough: Playing Around With the Full MVP (Waves 1 & 2)
 
-1. **Sign In (Phone + OTP)**
-   - Enter any Nigerian phone number (e.g. `811-391-8452` → normalized to `+2348113918452`).
-   - Enter dev OTP **`1234`** (enabled when `ENABLE_DEV_OTP=true`).
-   - Want to test real OTP behavior? Check `make logs` for `"generated dev OTP"`. Codes expire after 5 minutes, wrong attempts lock after 5 tries, and requests are rate-limited to 5 per 15 minutes (`429`).
+1. **Splash, Onboarding & Auth**
+   - First launch shows the Figma splash screen followed by 3 onboarding slides (`Fast rides`, `Swift deliveries`, `Seamless moves`) with `Skip`, `Next`, and `Finish`.
+   - **Phone + OTP:** Enter any Nigerian phone number (e.g. `811-391-8452` → normalized to `+2348113918452`) and dev OTP **`1234`** (enabled when `ENABLE_DEV_OTP=true`). Real codes are logged via `make logs` (`"generated dev OTP"`), expire in 5 min, lock after 5 wrong attempts, and rate-limit at 5 requests per 15 min (`429`).
+   - **Email Login:** Tap **Log in with E-mail instead** to sign in with either **Password** (`POST /api/v1/auth/login/email`) or **E-mail OTP**.
+   - **New Account Setup:** First-time OTP sign-ups walk through **Create an Account** (full name, email, password rules: ≥8 chars, uppercase, `! . #`), **Add a profile picture** (camera/gallery multipart upload to `/uploads`), and **Add payment method** (`Cash`, `Bank Transfer`, `USSD`, or mock card label `Mock Visa •••• 4242` — no real card numbers/CVVs accepted), ending with `"Account Created Successfully."`.
 
-2. **Book a Ride**
-   - Tap **Book a Ride** from the Home Hub (`Send a Package` and `Get a Moving Truck` show a `"Coming soon"` notice in Wave 1).
+2. **Book or Schedule a Ride**
+   - Tap **Book a Ride** from the Home Hub (`Send a Package` and `Get a Moving Truck` show a `"Coming soon"` notice).
    - Pick **Current Location** (`4 Adeola Odeku St, Victoria Island`) or search seeded Lagos landmarks (`University of Lagos, Yaba`, `iFitness, Fara Park, Lekki`, `Novare Mall, Lekki`, `Ikeja City Mall`, `Lekki Phase 1`).
-   - Swipe between **GoGo Basic**, **GoGo Luxury**, and **GoGo Share** to compare server-calculated **₦ (NGN)** fares (stored as integer kobo on the backend).
-   - Tap **Request Pickup**. Double-tapping is safe — the app sends one `Idempotency-Key` per attempt so only one ride is created.
+   - Swipe between **GoGo Basic**, **GoGo Luxury**, and **GoGo Share** (selecting `Gogo Share` opens the `"How it works"` modal) to compare server-calculated **₦ (NGN)** fares stored as integer kobo.
+   - Tap **Request Pickup** (idempotent via `Idempotency-Key`) or **Schedule** (date/time ≥5 min in the future → **Confirm Ride Details** → `"Ride Scheduled."`). Manage scheduled trips from **My Rides → Scheduled Rides** (**Edit Ride Details** via `PATCH /api/v1/rides/:id`, or **Cancel Ride**).
 
-3. **Follow the Live Trip**
-   - Active rides poll every 2 seconds in the foreground and automatically pause when backgrounded or finished.
-   - The backend simulator auto-advances rides every **8 seconds**:
-     `searching` → `driver_on_the_way` → `arrived` (`"Your driver has arrived."` with `John Johnson`, `Honda Civic`, `White`, `SAP-342-2X`, or another seeded driver) → `on_trip` → `finished`.
-   - In dev builds (`__DEV__`), tap the floating **`Advance Stage`** pill on the active ride screen to step forward immediately.
-   - Tap **View Ride Options** to share trip info via the native share sheet or **Cancel Ride** (cancelled trips appear with `₦0.00` in `My Rides`).
+3. **Live Trip, Ride Sharing (`Gogo Share`) & Reporting**
+   - Active rides poll every 2 seconds in the foreground and pause when backgrounded or finished.
+   - The backend simulator auto-advances rides every **8 seconds**: `searching` → `driver_on_the_way` → `arrived` → `on_trip` → `finished`. In `__DEV__`, tap **`Advance Stage`** to step immediately.
+   - On active **`Gogo Share`** rides, tap **Invite Co-Rider** (e.g. `+2348000000002` for `Peter Collins`) or, in `__DEV__`, **`Simulate Co-Rider`** (`Alexandra`, `4.1/5.0`). Accepting a share applies a **25% co-rider discount** server-side and updates the fare immediately.
+   - Tap **View Ride Options** to **Share Ride Info**, **Report Ride** (with `Call Emergency Services` `tel:112`, 4 issue categories, optional details), or **Cancel Ride**.
 
 4. **Rate, Pay & View History**
-   - When the trip reaches `finished`, submit a **1–5 star rating** and optional comment.
-   - Tap **Proceed to Payment** and pick **Cash**, **Bank Transfer**, **USSD**, or **Credit/Debit Card** (mock label only — never enter real card details).
-   - View the receipt and open **My Rides** from the Home Hub to browse monthly-grouped finished and cancelled trips.
+   - When the trip reaches `finished`, submit a **1–5 star rating** and optional comment, then tap **Proceed to Payment** (`Cash`, `Bank Transfer`, `USSD`, or mock card label).
+   - Open **My Rides** from the Home Hub to browse **Scheduled Rides** and monthly-grouped finished/cancelled trips.
+
+### Seeded Demo Accounts & Drivers
+- **Drivers (6 Lagos drivers):** e.g., `John Johnson` (`White Honda Civic · SAP-342-2X`, `4.9★`, Basic & Share), `Tunde Bakare` (`Black Mercedes-Benz E350 · LAG-881-LK`, `4.95★`, Luxury).
+- **Seeded Co-Riders:** `Alexandra` (`+2348000000001`, `4.1★` — used by `simulate-corider`) and `Peter Collins` (`+2348000000002`, `4.7★`).
 
 ---
 
@@ -180,14 +182,22 @@ curl -X POST http://localhost:5150/api/v1/rides \
   }'
 ```
 
-### Manually advance a ride or reset drivers online
+### Manually advance a ride, simulate a co-rider, or reset drivers online
 ```bash
 curl -X POST http://localhost:5150/api/v1/dev/rides/<RIDE_ID>/advance \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -X POST http://localhost:5150/api/v1/dev/rides/<SHARE_RIDE_ID>/simulate-corider \
   -H "Authorization: Bearer $TOKEN"
 
 curl -X POST http://localhost:5150/api/v1/dev/drivers/reset \
   -H "Authorization: Bearer $TOKEN"
 ```
+
+### Wave 2 Endpoints Summary
+- **Auth & Profile:** `POST /api/v1/auth/login/email`, `POST /api/v1/auth/complete-profile`, `PATCH /api/v1/me`, `POST /api/v1/me/avatar` (JPEG/PNG/WebP ≤5 MB, magic-byte checked, served under `/uploads/*`)
+- **Scheduling & Reports:** `PATCH /api/v1/rides/:id` (scheduled rides only, `409` once promoted), `POST /api/v1/rides/:id/report`
+- **Ride Sharing:** `GET /api/v1/rides/:id/shares`, `POST /api/v1/rides/:id/shares`, `GET /api/v1/shares/incoming`, `POST /api/v1/shares/:share_id/{accept,decline,cancel}`
 
 ---
 
