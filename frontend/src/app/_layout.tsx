@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -33,12 +33,25 @@ function RootNavigator() {
     PlusJakartaSans_700Bold,
   });
 
+  const fontsReady = fontsLoaded || Boolean(fontError);
+  const isNavigatorReady = fontsReady && isHydrated;
+  const isNavigatorReadyRef = useRef(false);
+
+  useEffect(() => {
+    isNavigatorReadyRef.current = isNavigatorReady;
+    return () => {
+      isNavigatorReadyRef.current = false;
+    };
+  }, [isNavigatorReady]);
+
   useEffect(() => {
     setUnauthorizedHandler(async () => {
       await resetQueryCache();
       idempotencyKeys.clearAll();
       clearLocalSession();
-      router.replace('/(auth)/login');
+      if (isNavigatorReadyRef.current) {
+        router.replace('/(auth)/login');
+      }
     });
 
     return () => {
@@ -50,10 +63,8 @@ function RootNavigator() {
     void hydrate();
   }, [hydrate]);
 
-  const fontsReady = fontsLoaded || Boolean(fontError);
-
   useEffect(() => {
-    if (!fontsReady || !isHydrated) {
+    if (!isNavigatorReady) {
       return;
     }
 
@@ -64,9 +75,9 @@ function RootNavigator() {
     } else if (token && inAuthGroup) {
       router.replace('/(app)');
     }
-  }, [fontsReady, isHydrated, token, segments, router]);
+  }, [isNavigatorReady, token, segments, router]);
 
-  if (!fontsReady || !isHydrated) {
+  if (!isNavigatorReady) {
     return (
       <View style={styles.splash}>
         <GogoLogo width={56} height={56} />
