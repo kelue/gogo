@@ -22,6 +22,7 @@ backend-run:
 	cd backend && cargo run -- start
 
 frontend-start:
+	adb reverse tcp:5150 tcp:5150 2>/dev/null || true
 	cd frontend && npx expo start
 
 deploy:

@@ -83,12 +83,13 @@ Pick your target:
 
 - **Android Emulator (default):**
   ```bash
+  adb reverse tcp:5150 tcp:5150   # forwards emulator localhost:5150 to your Mac
   npx expo start --android
   ```
-  Defaults to `EXPO_PUBLIC_API_URL=http://10.0.2.2:5150`, which maps directly to your Mac's `localhost:5150`.
+  The app auto-detects the backend host from Expo's `hostUri` (so `127.0.0.1:8081` → `http://127.0.0.1:5150` on Android Emulator, and your Mac's LAN IP automatically on physical phones over Wi-Fi). You can override it anytime with `EXPO_PUBLIC_API_URL`.
 
 - **Physical Phone (Expo Go on the same Wi-Fi):**
-  Find your Mac's LAN IP (`ipconfig getifaddr en0`), then pass it to Expo and scan the QR code:
+  Auto-detected via Expo's `hostUri` — or pass explicitly using `ipconfig getifaddr en0`:
   ```bash
   EXPO_PUBLIC_API_URL=http://<YOUR_MAC_LAN_IP>:5150 npx expo start
   ```

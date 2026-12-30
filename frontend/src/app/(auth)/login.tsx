@@ -11,7 +11,8 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { GogoLogo, NigeriaFlagIcon } from '../../../assets/figma';
+import Svg, { Path } from 'react-native-svg';
+import { NigeriaFlagIcon } from '../../../assets/figma';
 import { Button, useToast } from '../../components/ui';
 import { ApiClientError, apiFetch } from '../../lib/apiClient';
 import {
@@ -20,6 +21,20 @@ import {
 } from '../../lib/phone';
 import type { OtpRequestPayload, OtpRequestResponse } from '../../lib/types';
 import { tokens } from '../../theme/tokens';
+
+function ChevronDown() {
+  return (
+    <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6 9L12 15L18 9"
+        stroke={tokens.colors.white}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -90,17 +105,10 @@ export default function LoginScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.topSection}>
-            <View style={styles.logoWrap}>
-              <GogoLogo width={52} height={52} />
-            </View>
-
-            <Text style={styles.title}>Welcome to GoGo.</Text>
-            <Text style={styles.subtitle}>
-              Enter your phone number to sign in or create an account.
-            </Text>
+            <Text style={styles.title}>{'Welcome\nto GoGo.'}</Text>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Phone number</Text>
+              <Text style={styles.label}>Phone Number</Text>
               <View
                 style={[
                   styles.phoneRow,
@@ -108,12 +116,11 @@ export default function LoginScreen() {
                   errorMessage ? styles.phoneRowError : null,
                 ]}
               >
-                <View style={styles.countryPrefix}>
-                  <NigeriaFlagIcon width={24} height={18} />
+                <View style={styles.countryChip}>
+                  <NigeriaFlagIcon width={20} height={14} />
                   <Text style={styles.countryCode}>+234</Text>
+                  <ChevronDown />
                 </View>
-
-                <View style={styles.divider} />
 
                 <TextInput
                   testID="phone-input"
@@ -123,8 +130,8 @@ export default function LoginScreen() {
                   onFocus={() => setIsFocused(true)}
                   onBlur={() => setIsFocused(false)}
                   onSubmitEditing={handleProceed}
-                  placeholder="801 234 5678"
-                  placeholderTextColor={tokens.colors.textMuted}
+                  placeholder="811-391-8452"
+                  placeholderTextColor="#A0A0A0"
                   keyboardType="phone-pad"
                   textContentType="telephoneNumber"
                   autoComplete="tel"
@@ -147,15 +154,6 @@ export default function LoginScreen() {
           </View>
 
           <View style={styles.bottomSection}>
-            <Button
-              testID="proceed-button"
-              title="Proceed"
-              loading={submitting}
-              disabled={submitting}
-              onPress={handleProceed}
-              style={styles.proceedButton}
-            />
-
             <Pressable
               testID="email-login-link"
               accessibilityRole="button"
@@ -167,6 +165,15 @@ export default function LoginScreen() {
             >
               <Text style={styles.emailLinkText}>Log in with E-mail instead</Text>
             </Pressable>
+
+            <Button
+              testID="proceed-button"
+              title="Proceed"
+              loading={submitting}
+              disabled={submitting}
+              onPress={handleProceed}
+              style={styles.proceedButton}
+            />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -186,83 +193,73 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'space-between',
     paddingHorizontal: tokens.spacing.xl,
-    paddingTop: tokens.spacing.xxl,
+    paddingTop: 56,
     paddingBottom: tokens.spacing.xl,
   },
   topSection: {
     flex: 1,
   },
-  logoWrap: {
-    marginBottom: tokens.spacing.xl,
-  },
   title: {
     fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h1.fontSize,
-    lineHeight: tokens.typography.h1.lineHeight,
-    color: tokens.colors.textPrimary,
-    letterSpacing: -0.4,
-  },
-  subtitle: {
-    marginTop: tokens.spacing.sm,
-    fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textSecondary,
+    fontSize: 32,
+    lineHeight: 36,
+    color: tokens.colors.black,
+    letterSpacing: -0.5,
   },
   fieldGroup: {
-    marginTop: tokens.spacing.xxl,
+    marginTop: 40,
   },
   label: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.caption.fontSize,
-    lineHeight: tokens.typography.caption.lineHeight,
-    color: tokens.colors.textPrimary,
-    marginBottom: tokens.spacing.sm,
+    fontFamily: tokens.fonts.medium,
+    fontSize: 14,
+    lineHeight: 18,
+    color: tokens.colors.black,
+    marginBottom: 10,
   },
   phoneRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 56,
-    borderRadius: tokens.radii.md,
-    borderWidth: 1.5,
+    height: 52,
+    borderRadius: 49,
+    borderWidth: 1,
     borderColor: tokens.colors.border,
-    backgroundColor: tokens.colors.surface,
-    paddingHorizontal: tokens.spacing.md,
+    backgroundColor: tokens.colors.white,
+    paddingLeft: 5,
+    paddingRight: 18,
+    gap: 16,
   },
   phoneRowFocused: {
     borderColor: tokens.colors.black,
-    backgroundColor: tokens.colors.white,
   },
   phoneRowError: {
     borderColor: tokens.colors.error,
     backgroundColor: tokens.colors.errorSurface,
   },
-  countryPrefix: {
+  countryChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: tokens.spacing.sm,
+    gap: 8,
+    backgroundColor: tokens.colors.black,
+    borderRadius: 52,
+    paddingHorizontal: 14,
+    height: 42,
   },
   countryCode: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
-  },
-  divider: {
-    width: 1,
-    height: 24,
-    backgroundColor: tokens.colors.border,
-    marginHorizontal: tokens.spacing.md,
+    fontFamily: tokens.fonts.medium,
+    fontSize: 15,
+    color: tokens.colors.white,
   },
   input: {
     flex: 1,
     height: '100%',
-    fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.body.fontSize + 1,
-    color: tokens.colors.textPrimary,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 16,
+    color: tokens.colors.black,
     paddingVertical: 0,
   },
   errorText: {
     marginTop: tokens.spacing.sm,
+    marginLeft: tokens.spacing.xs,
     fontFamily: tokens.fonts.medium,
     fontSize: tokens.typography.caption.fontSize,
     lineHeight: tokens.typography.caption.lineHeight,
@@ -270,24 +267,24 @@ const styles = StyleSheet.create({
   },
   bottomSection: {
     paddingTop: tokens.spacing.xxl,
-    gap: tokens.spacing.lg,
-  },
-  proceedButton: {
-    width: '100%',
-    height: 52,
+    gap: 18,
   },
   emailLinkWrap: {
     alignSelf: 'center',
-    paddingVertical: tokens.spacing.xs,
+    paddingVertical: 4,
     paddingHorizontal: tokens.spacing.sm,
   },
   emailLinkPressed: {
     opacity: 0.65,
   },
   emailLinkText: {
-    fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 15,
+    color: '#A0A0A0',
     textDecorationLine: 'underline',
+  },
+  proceedButton: {
+    width: '100%',
+    height: 48,
   },
 });

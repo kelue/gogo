@@ -1,9 +1,50 @@
+import Constants from 'expo-constants';
 import { clearStoredToken, getStoredToken } from './authStorage';
 import type { ApiErrorEnvelope } from './types';
 
-export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL?.trim() || 'http://10.0.2.2:5150'
-).replace(/\/+$/, '');
+function extractHostFromUri(hostUri: string | undefined | null): string | null {
+  if (!hostUri) {
+    return null;
+  }
+  const trimmed = hostUri.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const withoutScheme = trimmed.replace(/^[a-zA-Z]+:\/\//, '');
+  const hostPort = withoutScheme.split('/')[0] ?? '';
+  if (!hostPort) {
+    return null;
+  }
+  // Support IPv6 bracketed hosts ([::1]:8081) as well as IPv4/hostnames (127.0.0.1:8081).
+  if (hostPort.startsWith('[')) {
+    const end = hostPort.indexOf(']');
+    return end > 1 ? hostPort.slice(0, end + 1) : null;
+  }
+  const host = hostPort.split(':')[0]?.trim();
+  return host || null;
+}
+
+export function resolveApiBaseUrl(): string {
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
+
+  const expoConfigHost = Constants.expoConfig?.hostUri;
+  const manifest2Host = (
+    Constants as unknown as {
+      manifest2?: { extra?: { expoClient?: { hostUri?: string } } };
+    }
+  ).manifest2?.extra?.expoClient?.hostUri;
+  const host = extractHostFromUri(expoConfigHost ?? manifest2Host);
+  if (host) {
+    return `http://${host}:5150`;
+  }
+
+  return 'http://10.0.2.2:5150';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 export type ApiFetchOptions = RequestInit & {
   idempotencyKey?: string;
@@ -107,8 +148,7 @@ function buildUrl(path: string): string {
     return path;
   }
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const baseUrl = (process.env.EXPO_PUBLIC_API_URL?.trim() || API_BASE_URL).replace(/\/+$/, '');
-  return `${baseUrl}${normalizedPath}`;
+  return `${resolveApiBaseUrl()}${normalizedPath}`;
 }
 
 function isErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
@@ -173,18 +213,39 @@ export async function apiFetch<T>(
 
   let response: Response;
   let rawBody: string;
+  const url = buildUrl(path);
+  const controller =
+    typeof AbortController !== 'undefined' && !rest.signal
+      ? new AbortController()
+      : null;
+  const timeoutId = controller
+    ? setTimeout(() => controller.abort(), 15000)
+    : null;
   try {
-    response = await fetch(buildUrl(path), { ...rest, headers });
+    response = await fetch(url, {
+      ...rest,
+      headers,
+      signal: rest.signal ?? controller?.signal,
+    });
     rawBody = await response.text();
   } catch (err) {
     if (err instanceof ApiClientError) {
       throw err;
     }
+    const isAbort =
+      Boolean(controller?.signal.aborted) ||
+      (err instanceof Error && err.name === 'AbortError');
     throw new ApiClientError(
       0,
       'NETWORK_ERROR',
-      'Unable to reach the server. Please check your connection and try again.',
+      isAbort
+        ? 'Request timed out. Please check your connection and try again.'
+        : 'Unable to reach the server. Please check your connection and try again.',
     );
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 
   if (!response.ok) {

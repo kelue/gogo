@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Button, useToast } from '../../components/ui';
 import { ApiClientError, apiFetch } from '../../lib/apiClient';
+import { formatCountdown } from '../../lib/countdown';
 import { formatE164ForDisplay } from '../../lib/phone';
 import type {
   OtpRequestPayload,
@@ -25,11 +26,12 @@ import { useAuthStore } from '../../store/authStore';
 import { tokens } from '../../theme/tokens';
 
 const OTP_LENGTH = 4;
-const RESEND_COOLDOWN_SECONDS = 30;
+const PIN_EXPIRY_SECONDS = 300;
+const RESEND_THROTTLE_SECONDS = 10;
 
 function BackChevron() {
   return (
-    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
       <Path
         d="M15 18L9 12L15 6"
         stroke={tokens.colors.textPrimary}
@@ -61,7 +63,7 @@ export default function OtpScreen() {
   const router = useRouter();
   const toast = useToast();
   const params = useLocalSearchParams<{ phone?: string }>();
-  const phone = typeof params.phone === 'string' ? params.phone : '';
+  const phone = typeof params.phone === 'string' ? params.phone.trim() : '';
   const setSession = useAuthStore((state) => state.setSession);
 
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
@@ -69,19 +71,45 @@ export default function OtpScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
-  const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
+  const [pinExpiresIn, setPinExpiresIn] = useState(PIN_EXPIRY_SECONDS);
+  const [resendThrottle, setResendThrottle] = useState(0);
 
-  const isCoolingDown = cooldown > 0;
-
+  // Never strand the user on OTP without a phone number.
   useEffect(() => {
-    if (!isCoolingDown) {
+    if (!phone) {
+      router.replace('/(auth)/login');
+    }
+  }, [phone, router]);
+
+  const isPinCounting = pinExpiresIn > 0;
+  useEffect(() => {
+    if (!isPinCounting) {
       return;
     }
     const timer = setInterval(() => {
-      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+      setPinExpiresIn((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [isCoolingDown]);
+  }, [isPinCounting]);
+
+  const isResendThrottled = resendThrottle > 0;
+  useEffect(() => {
+    if (!isResendThrottled) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setResendThrottle((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isResendThrottled]);
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(auth)/login');
+    }
+  };
 
   const handleCodeChange = (text: string) => {
     const cleaned = text.replace(/\D/g, '').slice(0, OTP_LENGTH);
@@ -126,7 +154,7 @@ export default function OtpScreen() {
   };
 
   const handleResend = async () => {
-    if (resending || cooldown > 0 || !phone) {
+    if (resending || resendThrottle > 0 || !phone) {
       return;
     }
 
@@ -138,13 +166,14 @@ export default function OtpScreen() {
         channel: 'phone',
         identifier: phone,
       };
-      await apiFetch<OtpRequestResponse>('/api/v1/auth/otp/request', {
+      const res = await apiFetch<OtpRequestResponse>('/api/v1/auth/otp/request', {
         method: 'POST',
         skipAuth: true,
         body: JSON.stringify(payload),
       });
       setCode('');
-      setCooldown(RESEND_COOLDOWN_SECONDS);
+      setPinExpiresIn(res.expires_in_seconds || PIN_EXPIRY_SECONDS);
+      setResendThrottle(RESEND_THROTTLE_SECONDS);
       toast.show('A new verification code has been sent.', 'success');
       inputRef.current?.focus();
     } catch (err) {
@@ -176,7 +205,7 @@ export default function OtpScreen() {
               testID="otp-back-button"
               accessibilityRole="button"
               accessibilityLabel="Go back"
-              onPress={() => router.back()}
+              onPress={handleBack}
               style={({ pressed }) => [
                 styles.backButton,
                 pressed && styles.pressed,
@@ -185,17 +214,13 @@ export default function OtpScreen() {
               <BackChevron />
             </Pressable>
 
-            <Text style={styles.title}>Enter OTP</Text>
+            <Text style={styles.title}>{'Enter\nOTP'}</Text>
             <Text style={styles.subtitle}>
-              {formattedPhone ? (
-                <>
-                  We sent a 4-digit code to{' '}
-                  <Text style={styles.phoneHighlight}>{formattedPhone}</Text>.
-                </>
-              ) : (
-                'Return to the previous screen to enter your phone number.'
-              )}
+              Enter the four digit OTP sent to your phone number.
             </Text>
+            {formattedPhone ? (
+              <Text style={styles.phoneCaption}>{formattedPhone}</Text>
+            ) : null}
 
             <Pressable
               onPress={() => inputRef.current?.focus()}
@@ -259,31 +284,50 @@ export default function OtpScreen() {
               </View>
             ) : null}
 
-            <View style={styles.resendRow}>
-              {cooldown > 0 ? (
-                <Text testID="resend-countdown" style={styles.resendMuted}>
-                  Resend code in {cooldown}s
-                </Text>
-              ) : (
+            <View style={styles.metaBlock}>
+              <Text testID="pin-expiry-text" style={styles.metaText}>
+                {pinExpiresIn > 0 ? (
+                  <>
+                    The pin will expire in{' '}
+                    <Text style={styles.metaBold}>
+                      {formatCountdown(pinExpiresIn)}
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={styles.metaExpired}>The pin has expired.</Text>
+                )}
+              </Text>
+
+              <View style={styles.resendRow}>
+                <Text style={styles.metaText}>Didn&apos;t receive OTP? </Text>
                 <Pressable
                   testID="resend-button"
                   accessibilityRole="button"
-                  disabled={resending || !phone}
+                  disabled={resending || resendThrottle > 0 || !phone}
                   onPress={handleResend}
                   style={({ pressed }) => [pressed && styles.pressed]}
                 >
-                  <Text style={styles.resendLink}>
-                    {resending ? 'Sending...' : 'Resend code'}
+                  <Text
+                    style={[
+                      styles.resendLink,
+                      (resending || resendThrottle > 0) && styles.resendDisabled,
+                    ]}
+                  >
+                    {resending
+                      ? 'Sending...'
+                      : resendThrottle > 0
+                        ? `Resend OTP (${resendThrottle}s)`
+                        : 'Resend OTP'}
                   </Text>
                 </Pressable>
-              )}
+              </View>
             </View>
           </View>
 
           <View style={styles.bottomSection}>
             <Button
               testID="verify-button"
-              title="Verify"
+              title="Proceed"
               loading={verifying}
               disabled={verifying || code.length !== OTP_LENGTH || !phone}
               onPress={handleVerify}
@@ -321,65 +365,67 @@ const styles = StyleSheet.create({
     backgroundColor: tokens.colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: tokens.spacing.xl,
+    marginBottom: tokens.spacing.lg,
   },
   pressed: {
     opacity: 0.65,
   },
   title: {
     fontFamily: tokens.fonts.bold,
-    fontSize: tokens.typography.h1.fontSize,
-    lineHeight: tokens.typography.h1.lineHeight,
-    color: tokens.colors.textPrimary,
-    letterSpacing: -0.4,
+    fontSize: 32,
+    lineHeight: 35,
+    color: tokens.colors.black,
+    letterSpacing: -0.5,
   },
   subtitle: {
-    marginTop: tokens.spacing.sm,
+    marginTop: 14,
     fontFamily: tokens.fonts.regular,
-    fontSize: tokens.typography.body.fontSize,
-    lineHeight: tokens.typography.body.lineHeight,
-    color: tokens.colors.textSecondary,
+    fontSize: 16,
+    lineHeight: 22,
+    color: '#707070',
+    maxWidth: 260,
   },
-  phoneHighlight: {
+  phoneCaption: {
+    marginTop: 4,
     fontFamily: tokens.fonts.semibold,
-    color: tokens.colors.textPrimary,
+    fontSize: 14,
+    color: tokens.colors.black,
   },
   otpContainer: {
-    marginTop: tokens.spacing.xxl,
+    marginTop: 28,
     position: 'relative',
   },
   boxesRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: tokens.spacing.md,
+    gap: 8,
   },
   box: {
     flex: 1,
-    height: 64,
-    borderRadius: tokens.radii.md,
-    borderWidth: 1.5,
+    height: 92,
+    borderRadius: 48,
+    borderWidth: 1,
     borderColor: tokens.colors.border,
-    backgroundColor: tokens.colors.surface,
+    backgroundColor: tokens.colors.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
   boxActive: {
     borderColor: tokens.colors.black,
-    backgroundColor: tokens.colors.white,
+    borderWidth: 1.5,
   },
   boxFilled: {
     borderColor: tokens.colors.textPrimary,
-    backgroundColor: tokens.colors.white,
   },
   boxError: {
     borderColor: tokens.colors.error,
     backgroundColor: tokens.colors.errorSurface,
   },
   boxText: {
-    fontFamily: tokens.fonts.bold,
-    fontSize: 26,
-    lineHeight: 32,
-    color: tokens.colors.textPrimary,
+    fontFamily: tokens.fonts.regular,
+    fontSize: 30,
+    lineHeight: 36,
+    color: tokens.colors.black,
   },
   boxTextError: {
     color: tokens.colors.error,
@@ -410,26 +456,43 @@ const styles = StyleSheet.create({
     color: tokens.colors.error,
     textAlign: 'center',
   },
-  resendRow: {
-    marginTop: tokens.spacing.xl,
-    alignItems: 'center',
+  metaBlock: {
+    marginTop: 24,
+    gap: 4,
   },
-  resendMuted: {
+  metaText: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#707070',
+  },
+  metaBold: {
+    fontFamily: tokens.fonts.bold,
+    color: tokens.colors.black,
+  },
+  metaExpired: {
     fontFamily: tokens.fonts.medium,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textMuted,
+    color: tokens.colors.error,
+  },
+  resendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
   },
   resendLink: {
     fontFamily: tokens.fonts.semibold,
-    fontSize: tokens.typography.body.fontSize,
-    color: tokens.colors.textPrimary,
-    textDecorationLine: 'underline',
+    fontSize: 14,
+    lineHeight: 20,
+    color: tokens.colors.black,
+  },
+  resendDisabled: {
+    color: tokens.colors.textMuted,
   },
   bottomSection: {
     paddingTop: tokens.spacing.xxl,
   },
   verifyButton: {
     width: '100%',
-    height: 52,
+    height: 48,
   },
 });

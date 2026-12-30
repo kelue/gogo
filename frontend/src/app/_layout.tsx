@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -11,12 +11,18 @@ import {
   PlusJakartaSans_700Bold,
   useFonts,
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { GogoLogo } from '../../assets/figma';
+import { SplashScreen } from '../components/SplashScreen';
 import { ToastProvider } from '../components/ui/Toast';
 import { idempotencyKeys, setUnauthorizedHandler } from '../lib/apiClient';
 import { queryClient, resetQueryCache } from '../lib/queryClient';
 import { useAuthStore } from '../store/authStore';
 import { tokens } from '../theme/tokens';
+
+export const unstable_settings = {
+  anchor: '(auth)',
+};
+
+const MIN_SPLASH_MS = 900;
 
 function RootNavigator() {
   const router = useRouter();
@@ -32,10 +38,18 @@ function RootNavigator() {
     PlusJakartaSans_600SemiBold,
     PlusJakartaSans_700Bold,
   });
+  const [minSplashElapsed, setMinSplashElapsed] = useState(false);
 
   const fontsReady = fontsLoaded || Boolean(fontError);
   const isNavigatorReady = fontsReady && isHydrated;
   const isNavigatorReadyRef = useRef(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setMinSplashElapsed(true);
+    }, MIN_SPLASH_MS);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     isNavigatorReadyRef.current = isNavigatorReady;
@@ -77,26 +91,28 @@ function RootNavigator() {
     }
   }, [isNavigatorReady, token, segments, router]);
 
-  if (!isNavigatorReady) {
-    return (
-      <View style={styles.splash}>
-        <GogoLogo width={56} height={56} />
-        <ActivityIndicator
-          size="small"
-          color={tokens.colors.black}
-          style={styles.spinner}
-        />
-      </View>
-    );
-  }
+  const showSplash = !isNavigatorReady || !minSplashElapsed;
 
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: tokens.colors.white },
-      }}
-    />
+    <View style={styles.root}>
+      {fontsReady ? (
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: tokens.colors.white },
+          }}
+        >
+          <Stack.Screen name="(auth)" />
+          <Stack.Screen name="(app)" />
+        </Stack>
+      ) : null}
+
+      {showSplash ? (
+        <View style={styles.splashOverlay}>
+          <SplashScreen />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -114,13 +130,17 @@ export default function RootLayout() {
 }
 
 const styles = StyleSheet.create({
-  splash: {
+  root: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     backgroundColor: tokens.colors.white,
   },
-  spinner: {
-    marginTop: tokens.spacing.lg,
+  splashOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 999,
+    elevation: 20,
   },
 });
