@@ -18,24 +18,33 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
 import { DriverAvatarArt, TripCompleteArt } from '../../../../../assets/figma';
 import { CancelRideModal } from '../../../../components/CancelRideModal';
+import { IncomingShareBanner } from '../../../../components/IncomingShareBanner';
 import { PaymentMethodSheet } from '../../../../components/PaymentMethodSheet';
 import {
   RideMap,
   interpolateDriverPosition,
 } from '../../../../components/RideMap';
 import { RideOptionsSheet } from '../../../../components/RideOptionsSheet';
+import { ShareInviteModal } from '../../../../components/ShareInviteModal';
+import { ShareRequestCard } from '../../../../components/ShareRequestCard';
 import { Button, Card, StateView, useToast } from '../../../../components/ui';
 import { ApiClientError, apiFetch } from '../../../../lib/apiClient';
 import { formatNaira } from '../../../../lib/currency';
 import { getPaymentMethodLabel } from '../../../../lib/rideHistory';
 import type {
+  AcceptShareResponse,
   Coords,
+  IncomingSharePreviewDto,
+  ListIncomingSharesResponse,
+  ListRideSharesResponse,
   PayRideResponse,
   PaymentDto,
   RateRidePayload,
   RideDto,
+  RideShareDto,
   RideStatus,
 } from '../../../../lib/types';
+import { useAuthStore } from '../../../../store/authStore';
 import { tokens } from '../../../../theme/tokens';
 
 const ACTIVE_POLLING_STATUSES: ReadonlySet<RideStatus> = new Set([
@@ -161,6 +170,7 @@ export default function ActiveRideScreen() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const currentUser = useAuthStore((state) => state.user);
 
   const rideId = Array.isArray(params.id) ? params.id[0] : params.id;
 
@@ -172,6 +182,11 @@ export default function ActiveRideScreen() {
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isAdvancing, setIsAdvancing] = useState(false);
+  const [isSimulatingCorider, setIsSimulatingCorider] = useState(false);
+  const [inviteModalVisible, setInviteModalVisible] = useState(false);
+  const [selectedShare, setSelectedShare] =
+    useState<IncomingSharePreviewDto | null>(null);
+  const [shareActionLoading, setShareActionLoading] = useState(false);
   const [selectedRating, setSelectedRating] = useState<number>(0);
   const [ratingComment, setRatingComment] = useState('');
   const [isSubmittingRating, setIsSubmittingRating] = useState(false);
@@ -244,6 +259,35 @@ export default function ActiveRideScreen() {
 
   rideStatusRef.current = ride?.status;
   refetchRef.current = refetch;
+
+  const isShareRide = ride?.ride_type === 'gogo_share';
+  const isRideActive = Boolean(
+    ride && ACTIVE_POLLING_STATUSES.has(ride.status),
+  );
+  const isOwner = !currentUser || !ride || ride.rider_id === currentUser.id;
+
+  const { data: rideSharesData, refetch: refetchRideShares } = useQuery({
+    queryKey: ['rides', rideId, 'shares'],
+    enabled: Boolean(rideId && isShareRide),
+    queryFn: () =>
+      apiFetch<ListRideSharesResponse>(
+        `/api/v1/rides/${encodeURIComponent(rideId ?? '')}/shares`,
+      ),
+    refetchInterval: isAppActive && isRideActive ? 2500 : false,
+  });
+
+  const { data: incomingSharesData, refetch: refetchIncomingShares } = useQuery({
+    queryKey: ['shares', 'incoming'],
+    enabled: Boolean(rideId && isShareRide && isRideActive && isOwner),
+    queryFn: () =>
+      apiFetch<ListIncomingSharesResponse>('/api/v1/shares/incoming'),
+    refetchInterval: isAppActive && isRideActive ? 2500 : false,
+  });
+
+  const acceptedShare: RideShareDto | null =
+    rideSharesData?.shares.find((s) => s.status === 'accepted') ?? null;
+  const incomingForThisRide: IncomingSharePreviewDto | null =
+    incomingSharesData?.shares.find((s) => s.ride_id === rideId) ?? null;
 
   const pickup = useMemo<Coords | null>(
     () => (ride ? { lat: ride.pickup_lat, lng: ride.pickup_lng } : null),
@@ -318,7 +362,79 @@ export default function ActiveRideScreen() {
   };
 
   const handleReportRide = () => {
-    toast.show('Ride reporting is coming in Wave 2.', 'info');
+    if (!ride) return;
+    router.push(`/ride/${ride.id}/report` as never);
+  };
+
+  const handleSimulateCorider = async () => {
+    if (!ride || isSimulatingCorider) return;
+    setIsSimulatingCorider(true);
+    try {
+      await apiFetch<RideShareDto>(
+        `/api/v1/dev/rides/${encodeURIComponent(ride.id)}/simulate-corider`,
+        { method: 'POST' },
+      );
+      await Promise.all([refetchRideShares(), refetchIncomingShares()]);
+      toast.show('Co-rider request simulated.', 'info');
+    } catch (err) {
+      toast.show(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Could not simulate co-rider.',
+        'error',
+      );
+    } finally {
+      setIsSimulatingCorider(false);
+    }
+  };
+
+  const handleAcceptShare = async (shareId: string) => {
+    if (shareActionLoading) return;
+    setShareActionLoading(true);
+    try {
+      const res = await apiFetch<AcceptShareResponse>(
+        `/api/v1/shares/${encodeURIComponent(shareId)}/accept`,
+        { method: 'POST' },
+      );
+      setSelectedShare(null);
+      queryClient.setQueryData(['rides', rideId], res.ride);
+      void queryClient.invalidateQueries({ queryKey: ['rides'] });
+      void queryClient.invalidateQueries({ queryKey: ['shares'] });
+      toast.show('Co-rider accepted! 25% discount applied.', 'success');
+    } catch (err) {
+      toast.show(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Could not accept share request.',
+        'error',
+      );
+    } finally {
+      setShareActionLoading(false);
+    }
+  };
+
+  const handleDeclineShare = async (shareId: string) => {
+    if (shareActionLoading) return;
+    setShareActionLoading(true);
+    try {
+      await apiFetch(
+        `/api/v1/shares/${encodeURIComponent(shareId)}/decline`,
+        { method: 'POST' },
+      );
+      setSelectedShare(null);
+      void queryClient.invalidateQueries({ queryKey: ['shares'] });
+      void refetchRideShares();
+      toast.show('Share request declined.', 'info');
+    } catch (err) {
+      toast.show(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Could not decline share request.',
+        'error',
+      );
+    } finally {
+      setShareActionLoading(false);
+    }
   };
 
   const handleAdvanceStage = async () => {
@@ -449,7 +565,7 @@ export default function ActiveRideScreen() {
   }
 
   const copy = STATUS_COPY[ride.status];
-  const canCancel = CANCELLABLE_STATUSES.has(ride.status);
+  const canCancel = isOwner && CANCELLABLE_STATUSES.has(ride.status);
   const isTerminal =
     ride.status === 'finished' || ride.status === 'cancelled';
   const progressIndex = getStageProgressIndex(ride.status);
@@ -543,12 +659,13 @@ export default function ActiveRideScreen() {
               {formatNaira(ride.final_fare_kobo)}
             </Text>
 
-            <Card
-              variant="outlined"
-              padding={tokens.spacing.md}
-              style={styles.ratingCard}
-            >
-              {ride.rating != null ? (
+            {isOwner ? (
+              <Card
+                variant="outlined"
+                padding={tokens.spacing.md}
+                style={styles.ratingCard}
+              >
+                {ride.rating != null ? (
                 <View testID="rating-submitted-view" style={styles.ratingSubmitted}>
                   <Text style={styles.ratingPrompt}>Thanks for rating your trip</Text>
                   <View style={styles.starsRow}>
@@ -617,18 +734,19 @@ export default function ActiveRideScreen() {
                     </View>
                   ) : null}
 
-                  <Button
-                    testID="submit-rating-button"
-                    title="Submit Rating"
-                    variant="secondary"
-                    loading={isSubmittingRating}
-                    disabled={selectedRating === 0 || isSubmittingRating}
-                    onPress={() => void handleSubmitRating()}
-                    style={styles.fullButton}
-                  />
-                </View>
-              )}
-            </Card>
+                    <Button
+                      testID="submit-rating-button"
+                      title="Submit Rating"
+                      variant="secondary"
+                      loading={isSubmittingRating}
+                      disabled={selectedRating === 0 || isSubmittingRating}
+                      onPress={() => void handleSubmitRating()}
+                      style={styles.fullButton}
+                    />
+                  </View>
+                )}
+              </Card>
+            ) : null}
 
             <Card
               variant="surface"
@@ -655,9 +773,16 @@ export default function ActiveRideScreen() {
 
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Total fare</Text>
-                <Text testID="finished-fare-value" style={styles.summaryFare}>
-                  {formatNaira(ride.final_fare_kobo)}
-                </Text>
+                <View style={styles.fareRightAlign}>
+                  {ride.discount_kobo > 0 ? (
+                    <Text style={styles.discountBadgeText}>
+                      25% share discount (−{formatNaira(ride.discount_kobo)})
+                    </Text>
+                  ) : null}
+                  <Text testID="finished-fare-value" style={styles.summaryFare}>
+                    {formatNaira(ride.final_fare_kobo)}
+                  </Text>
+                </View>
               </View>
 
               {ride.driver ? (
@@ -721,14 +846,14 @@ export default function ActiveRideScreen() {
                   </>
                 ) : null}
               </Card>
-            ) : (
+            ) : isOwner ? (
               <Button
                 testID="proceed-to-payment-button"
                 title="Proceed to Payment"
                 onPress={() => setPaymentSheetVisible(true)}
                 style={styles.fullButton}
               />
-            )}
+            ) : null}
 
             <Button
               testID="finished-back-home-button"
@@ -858,15 +983,66 @@ export default function ActiveRideScreen() {
                   </Text>
                 </View>
                 <View style={styles.fareColumn}>
-                  <Text style={styles.fareValue}>
+                  <Text testID="active-ride-fare" style={styles.fareValue}>
                     {formatNaira(ride.final_fare_kobo)}
                   </Text>
+                  {ride.discount_kobo > 0 ? (
+                    <Text testID="active-ride-discount" style={styles.discountText}>
+                      −{formatNaira(ride.discount_kobo)}
+                    </Text>
+                  ) : null}
                   <Text style={styles.fareMeta}>
                     {ride.distance_km.toFixed(1)} km
                   </Text>
                 </View>
               </View>
             </Card>
+
+            {isShareRide && incomingForThisRide ? (
+              <IncomingShareBanner
+                share={incomingForThisRide}
+                disabled={shareActionLoading}
+                onViewMore={() => setSelectedShare(incomingForThisRide)}
+                onAccept={() =>
+                  void handleAcceptShare(incomingForThisRide.share_id)
+                }
+                onDecline={() =>
+                  void handleDeclineShare(incomingForThisRide.share_id)
+                }
+              />
+            ) : null}
+
+            {isShareRide && acceptedShare ? (
+              <View testID="accepted-corider-card" style={styles.coriderCard}>
+                <Text style={styles.coriderTitle}>
+                  Sharing with {acceptedShare.other_rider_first_name} ★{' '}
+                  {acceptedShare.other_rider_rating.toFixed(1)}
+                </Text>
+                <Text style={styles.coriderSubtitle}>
+                  25% co-rider discount applied
+                </Text>
+              </View>
+            ) : isShareRide && isOwner && !incomingForThisRide ? (
+              <View style={styles.shareActionsRow}>
+                <Button
+                  testID="invite-corider-button"
+                  title="Invite Co-Rider"
+                  variant="secondary"
+                  onPress={() => setInviteModalVisible(true)}
+                  style={styles.shareActionBtn}
+                />
+                {__DEV__ ? (
+                  <Button
+                    testID="simulate-corider-button"
+                    title="Simulate Co-Rider"
+                    loading={isSimulatingCorider}
+                    disabled={isSimulatingCorider}
+                    onPress={() => void handleSimulateCorider()}
+                    style={styles.shareActionBtn}
+                  />
+                ) : null}
+              </View>
+            ) : null}
 
             <Button
               testID="view-ride-options-button"
@@ -903,6 +1079,24 @@ export default function ActiveRideScreen() {
         ride={ride}
         onPaymentSuccess={handlePaymentSuccess}
         onAlreadyPaid={() => void refetch()}
+      />
+
+      <ShareRequestCard
+        visible={Boolean(selectedShare)}
+        share={selectedShare}
+        loading={shareActionLoading}
+        onClose={() => setSelectedShare(null)}
+        onAccept={(sid) => void handleAcceptShare(sid)}
+        onDecline={(sid) => void handleDeclineShare(sid)}
+      />
+
+      <ShareInviteModal
+        visible={inviteModalVisible}
+        rideId={ride.id}
+        onClose={() => setInviteModalVisible(false)}
+        onInvited={() => {
+          void refetchRideShares();
+        }}
       />
     </KeyboardAvoidingView>
   );
@@ -971,6 +1165,45 @@ const styles = StyleSheet.create({
     fontFamily: tokens.fonts.semibold,
     fontSize: tokens.typography.caption.fontSize,
     color: tokens.colors.white,
+  },
+  fareRightAlign: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  discountBadgeText: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 12,
+    color: tokens.colors.success,
+  },
+  discountText: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 12,
+    color: tokens.colors.success,
+  },
+  coriderCard: {
+    backgroundColor: tokens.colors.successSurface,
+    borderRadius: tokens.radii.md,
+    paddingHorizontal: tokens.spacing.md,
+    paddingVertical: tokens.spacing.sm + 2,
+    gap: 2,
+  },
+  coriderTitle: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 14,
+    color: tokens.colors.success,
+  },
+  coriderSubtitle: {
+    fontFamily: tokens.fonts.regular,
+    fontSize: 12,
+    color: tokens.colors.success,
+  },
+  shareActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  shareActionBtn: {
+    flex: 1,
+    paddingHorizontal: 10,
   },
   pressed: {
     opacity: 0.78,

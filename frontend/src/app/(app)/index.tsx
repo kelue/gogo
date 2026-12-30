@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   GogoLogo,
   HubHistoryArt,
@@ -17,10 +17,18 @@ import {
   HubRideArt,
   HubTruckArt,
 } from '../../../assets/figma';
+import { IncomingShareBanner } from '../../components/IncomingShareBanner';
+import { ShareRequestCard } from '../../components/ShareRequestCard';
 import { Card, useToast } from '../../components/ui';
-import { apiFetch } from '../../lib/apiClient';
+import { ApiClientError, apiFetch } from '../../lib/apiClient';
 import { formatE164ForDisplay } from '../../lib/phone';
-import type { ListRidesResponse, RideStatus } from '../../lib/types';
+import type {
+  AcceptShareResponse,
+  IncomingSharePreviewDto,
+  ListIncomingSharesResponse,
+  ListRidesResponse,
+  RideStatus,
+} from '../../lib/types';
 import { useAuthStore } from '../../store/authStore';
 import { useBookingStore } from '../../store/bookingStore';
 import { tokens } from '../../theme/tokens';
@@ -38,9 +46,14 @@ const STATUS_LABELS: Record<RideStatus, string> = {
 export default function HomeHubScreen() {
   const router = useRouter();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const resetBooking = useBookingStore((state) => state.reset);
+
+  const [selectedShare, setSelectedShare] =
+    useState<IncomingSharePreviewDto | null>(null);
+  const [shareActionLoading, setShareActionLoading] = useState(false);
 
   const {
     data: activeRidesData,
@@ -52,13 +65,70 @@ export default function HomeHubScreen() {
     queryFn: () => apiFetch<ListRidesResponse>('/api/v1/rides?scope=active'),
   });
 
+  const { data: incomingSharesData, refetch: refetchIncomingShares } = useQuery({
+    queryKey: ['shares', 'incoming'],
+    queryFn: () =>
+      apiFetch<ListIncomingSharesResponse>('/api/v1/shares/incoming'),
+    refetchInterval: 5000,
+  });
+
   useFocusEffect(
     useCallback(() => {
       void refetchActiveRides();
-    }, [refetchActiveRides]),
+      void refetchIncomingShares();
+    }, [refetchActiveRides, refetchIncomingShares]),
   );
 
   const activeRide = activeRidesData?.rides[0] ?? null;
+  const incomingShare = incomingSharesData?.shares[0] ?? null;
+
+  const handleAcceptShare = async (shareId: string) => {
+    if (shareActionLoading) return;
+    setShareActionLoading(true);
+    try {
+      const res = await apiFetch<AcceptShareResponse>(
+        `/api/v1/shares/${encodeURIComponent(shareId)}/accept`,
+        { method: 'POST' },
+      );
+      setSelectedShare(null);
+      void queryClient.invalidateQueries({ queryKey: ['rides'] });
+      void queryClient.invalidateQueries({ queryKey: ['shares'] });
+      toast.show('Ride share accepted! 25% discount applied.', 'success');
+      router.push(`/ride/${res.ride.id}` as never);
+    } catch (err) {
+      toast.show(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Could not accept share request.',
+        'error',
+      );
+    } finally {
+      setShareActionLoading(false);
+    }
+  };
+
+  const handleDeclineShare = async (shareId: string) => {
+    if (shareActionLoading) return;
+    setShareActionLoading(true);
+    try {
+      await apiFetch(
+        `/api/v1/shares/${encodeURIComponent(shareId)}/decline`,
+        { method: 'POST' },
+      );
+      setSelectedShare(null);
+      void queryClient.invalidateQueries({ queryKey: ['shares'] });
+      toast.show('Share request declined.', 'info');
+    } catch (err) {
+      toast.show(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Could not decline share request.',
+        'error',
+      );
+    } finally {
+      setShareActionLoading(false);
+    }
+  };
 
   const userSubtitle = user?.full_name
     ? `Hi, ${user.full_name}`
@@ -205,6 +275,16 @@ export default function HomeHubScreen() {
           </Pressable>
         ) : null}
 
+        {incomingShare ? (
+          <IncomingShareBanner
+            share={incomingShare}
+            disabled={shareActionLoading}
+            onViewMore={() => setSelectedShare(incomingShare)}
+            onAccept={() => void handleAcceptShare(incomingShare.share_id)}
+            onDecline={() => void handleDeclineShare(incomingShare.share_id)}
+          />
+        ) : null}
+
         <View style={styles.grid}>
           {hubActions.map((action) => (
             <Card
@@ -232,6 +312,15 @@ export default function HomeHubScreen() {
           ))}
         </View>
       </ScrollView>
+
+      <ShareRequestCard
+        visible={Boolean(selectedShare)}
+        share={selectedShare}
+        loading={shareActionLoading}
+        onClose={() => setSelectedShare(null)}
+        onAccept={(sid) => void handleAcceptShare(sid)}
+        onDecline={(sid) => void handleDeclineShare(sid)}
+      />
     </SafeAreaView>
   );
 }

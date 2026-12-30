@@ -18,6 +18,7 @@ import {
   VehicleLuxuryArt,
   VehicleShareArt,
 } from '../../../../assets/figma';
+import { ShareHowItWorksModal } from '../../../components/ShareHowItWorksModal';
 import { Button, Card, StateView, useToast } from '../../../components/ui';
 import { ApiClientError, apiFetch, idempotencyKeys } from '../../../lib/apiClient';
 import { formatNaira } from '../../../lib/currency';
@@ -84,6 +85,8 @@ export default function SelectRideScreen() {
   const submitInFlightRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [shareModalVisible, setShareModalVisible] = useState(false);
+  const hasSeenShareModalRef = useRef(false);
 
   const horizontalPadding = tokens.spacing.lg;
   const cardWidth = Math.max(260, Math.min(340, windowWidth - horizontalPadding * 2 - 24));
@@ -155,6 +158,10 @@ export default function SelectRideScreen() {
     setRideType(tier.ride_type);
     if (submitError) {
       setSubmitError(null);
+    }
+    if (tier.ride_type === 'gogo_share' && !hasSeenShareModalRef.current) {
+      hasSeenShareModalRef.current = true;
+      setShareModalVisible(true);
     }
     carouselRef.current?.scrollTo({
       x: index * snapInterval,
@@ -396,6 +403,16 @@ export default function SelectRideScreen() {
                       <Text style={styles.tierDescription}>
                         {TIER_DESCRIPTIONS[tier.ride_type]}
                       </Text>
+                      {tier.ride_type === 'gogo_share' ? (
+                        <Pressable
+                          testID="gogo-share-how-it-works-link"
+                          accessibilityRole="button"
+                          onPress={() => setShareModalVisible(true)}
+                          hitSlop={6}
+                        >
+                          <Text style={styles.howItWorksLink}>How it works</Text>
+                        </Pressable>
+                      ) : null}
                     </View>
 
                     <View style={styles.vehicleArtWrap}>
@@ -483,6 +500,10 @@ export default function SelectRideScreen() {
           />
         </View>
       </View>
+      <ShareHowItWorksModal
+        visible={shareModalVisible}
+        onClose={() => setShareModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -677,6 +698,13 @@ const styles = StyleSheet.create({
     fontSize: tokens.typography.caption.fontSize,
     lineHeight: tokens.typography.caption.lineHeight,
     color: tokens.colors.textSecondary,
+  },
+  howItWorksLink: {
+    fontFamily: tokens.fonts.semibold,
+    fontSize: 12,
+    color: tokens.colors.black,
+    textDecorationLine: 'underline',
+    marginTop: 2,
   },
   vehicleArtWrap: {
     alignItems: 'center',
