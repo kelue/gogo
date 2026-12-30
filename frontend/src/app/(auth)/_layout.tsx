@@ -14,8 +14,13 @@ export default function AuthLayout() {
         contentStyle: { backgroundColor: tokens.colors.white },
       }}
     >
+      <Stack.Screen name="onboarding" />
       <Stack.Screen name="login" />
+      <Stack.Screen name="email-login" />
       <Stack.Screen name="otp" />
+      <Stack.Screen name="complete-profile" />
+      <Stack.Screen name="profile-photo" />
+      <Stack.Screen name="payment-setup" />
     </Stack>
   );
 }

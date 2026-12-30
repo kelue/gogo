@@ -68,7 +68,15 @@ describe('auth routing and countdown', () => {
     expect(authGroup).toBeDefined();
     expect(authGroup?.type).toBe('layout');
     expect(authGroup?.children?.map((c) => c.route)).toEqual(
-      expect.arrayContaining(['login', 'otp']),
+      expect.arrayContaining([
+        'onboarding',
+        'login',
+        'email-login',
+        'otp',
+        'complete-profile',
+        'profile-photo',
+        'payment-setup',
+      ]),
     );
   });
 

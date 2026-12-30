@@ -35,6 +35,102 @@ export interface OtpVerifyResponse {
   is_new_user: boolean;
 }
 
+export interface EmailLoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface EmailLoginResponse {
+  token: string;
+  user: UserDto;
+}
+
+export interface CompleteProfilePayload {
+  full_name: string;
+  email?: string;
+  password?: string;
+}
+
+export interface PatchMePayload {
+  full_name?: string;
+  email?: string;
+  default_payment_method?: PaymentMethod;
+  card_display_label?: string;
+}
+
+export type ReportCategory =
+  | 'unsafe_driver_behaviour'
+  | 'incorrect_fare'
+  | 'vehicle_problems'
+  | 'other';
+
+export interface ReportRidePayload {
+  category: ReportCategory;
+  details?: string;
+}
+
+export interface RideReportDto {
+  id: string;
+  ride_id: string;
+  reporter_user_id: string;
+  category: ReportCategory;
+  details: string | null;
+  created_at: string;
+}
+
+export interface UpdateScheduledRidePayload {
+  pickup_address?: string;
+  pickup_lat?: number;
+  pickup_lng?: number;
+  destination_address?: string;
+  destination_lat?: number;
+  destination_lng?: number;
+  ride_type?: RideType;
+  scheduled_for?: string;
+}
+
+export type ShareInitiator = 'owner_invite' | 'corider_request';
+export type ShareStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
+
+export interface RideShareDto {
+  id: string;
+  ride_id: string;
+  owner_user_id: string;
+  corider_user_id: string;
+  initiated_by: ShareInitiator;
+  corider_pickup_address: string;
+  corider_destination_address: string;
+  status: ShareStatus;
+  other_rider_first_name: string;
+  other_rider_rating: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IncomingSharePreviewDto {
+  share_id: string;
+  ride_id: string;
+  initiated_by: ShareInitiator;
+  other_rider_first_name: string;
+  other_rider_rating: number;
+  pickup_address: string;
+  destination_address: string;
+  created_at: string;
+}
+
+export interface ListRideSharesResponse {
+  shares: RideShareDto[];
+}
+
+export interface ListIncomingSharesResponse {
+  shares: IncomingSharePreviewDto[];
+}
+
+export interface AcceptShareResponse {
+  share: RideShareDto;
+  ride: RideDto;
+}
+
 export type RideType = 'gogo_basic' | 'gogo_luxury' | 'gogo_share';
 
 export type RideStatus =

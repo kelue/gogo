@@ -17,6 +17,7 @@ import { ApiClientError, apiFetch } from '../../lib/apiClient';
 import { formatCountdown } from '../../lib/countdown';
 import { formatE164ForDisplay } from '../../lib/phone';
 import type {
+  AuthChannel,
   OtpRequestPayload,
   OtpRequestResponse,
   OtpVerifyPayload,
@@ -62,9 +63,24 @@ function mapVerifyError(err: unknown): string {
 export default function OtpScreen() {
   const router = useRouter();
   const toast = useToast();
-  const params = useLocalSearchParams<{ phone?: string }>();
-  const phone = typeof params.phone === 'string' ? params.phone.trim() : '';
+  const params = useLocalSearchParams<{
+    phone?: string;
+    channel?: string;
+    identifier?: string;
+  }>();
+  const channel: AuthChannel =
+    params.channel === 'email' ? 'email' : 'phone';
+  const rawIdentifier =
+    typeof params.identifier === 'string' && params.identifier.trim()
+      ? params.identifier.trim()
+      : typeof params.phone === 'string'
+        ? params.phone.trim()
+        : '';
+  const identifier = rawIdentifier;
   const setSession = useAuthStore((state) => state.setSession);
+  const setPendingAccountSetup = useAuthStore(
+    (state) => state.setPendingAccountSetup,
+  );
 
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [code, setCode] = useState('');
@@ -74,12 +90,12 @@ export default function OtpScreen() {
   const [pinExpiresIn, setPinExpiresIn] = useState(PIN_EXPIRY_SECONDS);
   const [resendThrottle, setResendThrottle] = useState(0);
 
-  // Never strand the user on OTP without a phone number.
+  // Never strand the user on OTP without a phone or email identifier.
   useEffect(() => {
-    if (!phone) {
+    if (!identifier) {
       router.replace('/(auth)/login');
     }
-  }, [phone, router]);
+  }, [identifier, router]);
 
   const isPinCounting = pinExpiresIn > 0;
   useEffect(() => {
@@ -120,7 +136,7 @@ export default function OtpScreen() {
   };
 
   const handleVerify = async () => {
-    if (verifying || !phone) {
+    if (verifying || !identifier) {
       return;
     }
     if (code.length !== OTP_LENGTH) {
@@ -133,8 +149,8 @@ export default function OtpScreen() {
 
     try {
       const payload: OtpVerifyPayload = {
-        channel: 'phone',
-        identifier: phone,
+        channel,
+        identifier,
         code,
       };
       const response = await apiFetch<OtpVerifyResponse>(
@@ -145,7 +161,14 @@ export default function OtpScreen() {
           body: JSON.stringify(payload),
         },
       );
+      const needsSetup = response.is_new_user || !response.user.full_name;
+      setPendingAccountSetup(needsSetup);
       await setSession(response.token, response.user);
+      if (needsSetup) {
+        router.replace('/(auth)/complete-profile');
+      } else {
+        router.replace('/(app)');
+      }
     } catch (err) {
       setErrorMessage(mapVerifyError(err));
     } finally {
@@ -154,7 +177,7 @@ export default function OtpScreen() {
   };
 
   const handleResend = async () => {
-    if (resending || resendThrottle > 0 || !phone) {
+    if (resending || resendThrottle > 0 || !identifier) {
       return;
     }
 
@@ -163,8 +186,8 @@ export default function OtpScreen() {
 
     try {
       const payload: OtpRequestPayload = {
-        channel: 'phone',
-        identifier: phone,
+        channel,
+        identifier,
       };
       const res = await apiFetch<OtpRequestResponse>('/api/v1/auth/otp/request', {
         method: 'POST',
@@ -187,7 +210,11 @@ export default function OtpScreen() {
     }
   };
 
-  const formattedPhone = phone ? formatE164ForDisplay(phone) : '';
+  const displayIdentifier = identifier
+    ? channel === 'phone'
+      ? formatE164ForDisplay(identifier)
+      : identifier
+    : '';
   const hasError = Boolean(errorMessage);
 
   return (
@@ -216,10 +243,12 @@ export default function OtpScreen() {
 
             <Text style={styles.title}>{'Enter\nOTP'}</Text>
             <Text style={styles.subtitle}>
-              Enter the four digit OTP sent to your phone number.
+              {channel === 'email'
+                ? 'Enter the four digit OTP sent to your email address.'
+                : 'Enter the four digit OTP sent to your phone number.'}
             </Text>
-            {formattedPhone ? (
-              <Text style={styles.phoneCaption}>{formattedPhone}</Text>
+            {displayIdentifier ? (
+              <Text style={styles.phoneCaption}>{displayIdentifier}</Text>
             ) : null}
 
             <Pressable
@@ -268,7 +297,7 @@ export default function OtpScreen() {
                 autoComplete="one-time-code"
                 autoFocus
                 caretHidden
-                editable={!verifying && Boolean(phone)}
+                editable={!verifying && Boolean(identifier)}
                 maxLength={OTP_LENGTH}
                 style={styles.hiddenInput}
               />
@@ -303,7 +332,7 @@ export default function OtpScreen() {
                 <Pressable
                   testID="resend-button"
                   accessibilityRole="button"
-                  disabled={resending || resendThrottle > 0 || !phone}
+                  disabled={resending || resendThrottle > 0 || !identifier}
                   onPress={handleResend}
                   style={({ pressed }) => [pressed && styles.pressed]}
                 >
@@ -329,7 +358,7 @@ export default function OtpScreen() {
               testID="verify-button"
               title="Proceed"
               loading={verifying}
-              disabled={verifying || code.length !== OTP_LENGTH || !phone}
+              disabled={verifying || code.length !== OTP_LENGTH || !identifier}
               onPress={handleVerify}
               style={styles.verifyButton}
             />

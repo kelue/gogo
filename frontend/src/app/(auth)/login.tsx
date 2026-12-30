@@ -13,7 +13,7 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { NigeriaFlagIcon } from '../../../assets/figma';
-import { Button, useToast } from '../../components/ui';
+import { Button } from '../../components/ui';
 import { ApiClientError, apiFetch } from '../../lib/apiClient';
 import {
   formatNigerianNationalPhone,
@@ -38,7 +38,6 @@ function ChevronDown() {
 
 export default function LoginScreen() {
   const router = useRouter();
-  const toast = useToast();
   const [phoneInput, setPhoneInput] = useState('');
   const [isFocused, setIsFocused] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -90,8 +89,8 @@ export default function LoginScreen() {
     }
   };
 
-  const handleEmailPlaceholder = () => {
-    toast.show('Email login is coming in Wave 2.', 'info');
+  const handleEmailLogin = () => {
+    router.push('/(auth)/email-login');
   };
 
   return (
@@ -157,7 +156,7 @@ export default function LoginScreen() {
             <Pressable
               testID="email-login-link"
               accessibilityRole="button"
-              onPress={handleEmailPlaceholder}
+              onPress={handleEmailLogin}
               style={({ pressed }) => [
                 styles.emailLinkWrap,
                 pressed && styles.emailLinkPressed,

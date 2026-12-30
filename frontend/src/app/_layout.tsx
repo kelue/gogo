@@ -23,12 +23,23 @@ export const unstable_settings = {
 };
 
 const MIN_SPLASH_MS = 900;
+const SETUP_ROUTES = new Set([
+  'complete-profile',
+  'profile-photo',
+  'payment-setup',
+]);
 
 function RootNavigator() {
   const router = useRouter();
   const segments = useSegments();
   const token = useAuthStore((state) => state.token);
   const isHydrated = useAuthStore((state) => state.isHydrated);
+  const onboardingCompleted = useAuthStore(
+    (state) => state.onboardingCompleted,
+  );
+  const pendingAccountSetup = useAuthStore(
+    (state) => state.pendingAccountSetup,
+  );
   const hydrate = useAuthStore((state) => state.hydrate);
   const clearLocalSession = useAuthStore((state) => state.clearLocalSession);
 
@@ -82,14 +93,33 @@ function RootNavigator() {
       return;
     }
 
-    const inAuthGroup = segments[0] === '(auth)';
+    const segmentList: string[] = [...segments];
+    const inAuthGroup = segmentList[0] === '(auth)';
+    const authLeaf = segmentList[1] ?? '';
 
-    if (!token && !inAuthGroup) {
-      router.replace('/(auth)/login');
-    } else if (token && inAuthGroup) {
+    if (!token) {
+      if (!inAuthGroup) {
+        router.replace(
+          onboardingCompleted ? '/(auth)/login' : '/(auth)/onboarding',
+        );
+      } else if (!onboardingCompleted && authLeaf === 'login') {
+        router.replace('/(auth)/onboarding');
+      }
+    } else if (
+      inAuthGroup &&
+      !pendingAccountSetup &&
+      !SETUP_ROUTES.has(authLeaf)
+    ) {
       router.replace('/(app)');
     }
-  }, [isNavigatorReady, token, segments, router]);
+  }, [
+    isNavigatorReady,
+    token,
+    onboardingCompleted,
+    pendingAccountSetup,
+    segments,
+    router,
+  ]);
 
   const showSplash = !isNavigatorReady || !minSplashElapsed;
 
