@@ -217,11 +217,22 @@ export function LocationPicker({
                   testID={`location-item-${item.id}`}
                   accessibilityRole="button"
                   accessibilityLabel={`${item.name}, ${item.address}`}
-                  onPress={() => onSelectLocation(item)}
+                  accessibilityState={{
+                    disabled: isMarkedDisabled,
+                    selected: isSelected,
+                  }}
+                  disabled={isMarkedDisabled}
+                  onPress={() => {
+                    if (isMarkedDisabled) {
+                      return;
+                    }
+                    onSelectLocation(item);
+                  }}
                   style={({ pressed }) => [
                     styles.locationRow,
                     isSelected && styles.locationRowSelected,
-                    pressed && styles.rowPressed,
+                    isMarkedDisabled && styles.locationRowDisabled,
+                    pressed && !isMarkedDisabled && styles.rowPressed,
                   ]}
                 >
                   <View style={styles.pinWrap}>
@@ -361,6 +372,9 @@ const styles = StyleSheet.create({
   },
   locationRowSelected: {
     backgroundColor: tokens.colors.surface,
+  },
+  locationRowDisabled: {
+    opacity: 0.45,
   },
   rowPressed: {
     backgroundColor: tokens.colors.surface,
