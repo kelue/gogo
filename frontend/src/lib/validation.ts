@@ -6,15 +6,15 @@ export interface PasswordRuleResult {
 }
 
 /**
- * Evaluates Figma Create Account password requirements:
+ * Evaluates Create Account password requirements:
  * - At least 8 characters long
  * - At least one uppercase letter (A-Z)
- * - At least one special character (!, ., or #)
+ * - At least one standard ASCII special character (matching Rust's `is_ascii_punctuation`)
  */
 export function checkPasswordRules(password: string): PasswordRuleResult {
   const minLength = password.length >= 8;
   const hasUppercase = /[A-Z]/.test(password);
-  const hasSpecial = /[!.#]/.test(password);
+  const hasSpecial = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/.test(password);
   return {
     minLength,
     hasUppercase,

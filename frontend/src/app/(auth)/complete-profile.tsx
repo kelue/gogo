@@ -217,7 +217,7 @@ export default function CompleteProfileScreen() {
                 />
                 <RuleCheck
                   met={rules.hasSpecial}
-                  label="At least one special character (! . #)"
+                  label="At least one special character (e.g. ! @ # $ &)"
                 />
               </View>
 

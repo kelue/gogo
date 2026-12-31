@@ -19,10 +19,10 @@ pub fn validate_password_rules(password: &str) -> Result<(), ApiError> {
             "Password must contain at least one uppercase letter.",
         ));
     }
-    if !password.chars().any(|c| matches!(c, '!' | '.' | '#')) {
+    if !password.chars().any(|c| c.is_ascii_punctuation()) {
         return Err(ApiError::unprocessable_entity(
             "WEAK_PASSWORD",
-            "Password must contain at least one special character (!, ., or #).",
+            "Password must contain at least one special character.",
         ));
     }
     Ok(())
@@ -50,4 +50,38 @@ pub fn verify_password(password: &str, stored_hash: &str) -> bool {
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_password_rules;
+
+    #[test]
+    fn validate_password_rules_accepts_all_ascii_special_characters() {
+        for pw in [
+            "Password!",
+            "Pass.word",
+            "Pass#123",
+            "Password@",
+            "Pass&word",
+            "Pass$word",
+            "Pass%word",
+            "Pass'word",
+            "Pass;word",
+            "Pass_word",
+            "Pass-word",
+        ] {
+            assert!(
+                validate_password_rules(pw).is_ok(),
+                "expected {pw} to be valid"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_password_rules_rejects_missing_requirements() {
+        assert!(validate_password_rules("Short!").is_err());
+        assert!(validate_password_rules("lowercase@").is_err());
+        assert!(validate_password_rules("Password1").is_err());
+    }
 }
