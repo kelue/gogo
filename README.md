@@ -1,9 +1,6 @@
 # GoGo Rides MVP
 
 Rider-facing ride-booking MVP built as a monorepo with a **Rust (`loco.rs` + SeaORM + PostgreSQL 16)** backend and a **React Native (Expo SDK 58 + TypeScript + Expo Router)** mobile app.
-
-> **Status:** **Wave 1 + Wave 2 (Full MVP)** complete — splash & 3-slide onboarding, phone/email OTP & email+password login, post-OTP account creation with live password rules, profile picture upload & safe payment preferences, Lagos booking, ride scheduling/editing/cancelling, live 5-stage trip lifecycle, real two-rider `Gogo Share` (+ simulator & 25% discount), ride reporting, rating & payment, and `My Rides` history.
-
 ---
 
 ## Repository Layout
@@ -102,7 +99,7 @@ Pick your target:
 
 ---
 
-## Walkthrough: Playing Around With the Full MVP (Waves 1 & 2)
+## Walkthrough: Playing Around With the Full MVP
 
 1. **Splash, Onboarding & Auth**
    - First launch shows the Figma splash screen followed by 3 onboarding slides (`Fast rides`, `Swift deliveries`, `Seamless moves`) with `Skip`, `Next`, and `Finish`.
@@ -194,7 +191,7 @@ curl -X POST http://localhost:5150/api/v1/dev/drivers/reset \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-### Wave 2 Endpoints Summary
+###Endpoints Summary
 - **Auth & Profile:** `POST /api/v1/auth/login/email`, `POST /api/v1/auth/complete-profile`, `PATCH /api/v1/me`, `POST /api/v1/me/avatar` (JPEG/PNG/WebP ≤5 MB, magic-byte checked, served under `/uploads/*`)
 - **Scheduling & Reports:** `PATCH /api/v1/rides/:id` (scheduled rides only, `409` once promoted), `POST /api/v1/rides/:id/report`
 - **Ride Sharing:** `GET /api/v1/rides/:id/shares`, `POST /api/v1/rides/:id/shares`, `GET /api/v1/shares/incoming`, `POST /api/v1/shares/:share_id/{accept,decline,cancel}`
