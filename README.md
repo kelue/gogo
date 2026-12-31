@@ -1,6 +1,15 @@
 # GoGo Rides MVP
 
 Rider-facing ride-booking MVP built as a monorepo with a **Rust (`loco.rs` + SeaORM + PostgreSQL 16)** backend and a **React Native (Expo SDK 58 + TypeScript + Expo Router)** mobile app.
+
+## Documentation
+
+Full guides live in [`docs/`](./docs/README.md):
+- [Setup & Running Locally](./docs/setup.md) — Docker, Android Emulator, iOS Simulator, Expo Go, env vars, and troubleshooting
+- [Architecture & Design](./docs/architecture.md) — Schema invariants, concurrency, idempotency, state machine, OSRM routing, avatar storage, and security
+- [API Reference](./docs/api.md) — All `/api/v1/*` endpoints, headers, error envelope, and `curl` recipes
+- [Testing & Demo Walkthrough](./docs/testing.md) — Backend/frontend test suites, seeded accounts, and manual checklist
+
 ---
 
 ## Repository Layout
@@ -90,10 +99,11 @@ Pick your target:
   EXPO_PUBLIC_API_URL=http://<YOUR_MAC_LAN_IP>:5150 npx expo start
   ```
 
-- **Localhost / iOS Simulator:**
+- **iOS Simulator (macOS):**
   ```bash
-  EXPO_PUBLIC_API_URL=http://localhost:5150 npx expo start
+  npx expo start --ios
   ```
+  *(If `xcrun simctl` fails with exit code 72, run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` or prefix with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.)*
 
 *(You can also run `make frontend-start` from the repo root for the default Expo dev server.)*
 
@@ -105,7 +115,7 @@ Pick your target:
    - First launch shows the Figma splash screen followed by 3 onboarding slides (`Fast rides`, `Swift deliveries`, `Seamless moves`) with `Skip`, `Next`, and `Finish`.
    - **Phone + OTP:** Enter any Nigerian phone number (e.g. `811-391-8452` → normalized to `+2348113918452`) and dev OTP **`1234`** (enabled when `ENABLE_DEV_OTP=true`). Real codes are logged via `make logs` (`"generated dev OTP"`), expire in 5 min, lock after 5 wrong attempts, and rate-limit at 5 requests per 15 min (`429`).
    - **Email Login:** Tap **Log in with E-mail instead** to sign in with either **Password** (`POST /api/v1/auth/login/email`) or **E-mail OTP**.
-   - **New Account Setup:** First-time OTP sign-ups walk through **Create an Account** (full name, email, password rules: ≥8 chars, uppercase, `! . #`), **Add a profile picture** (camera/gallery multipart upload to `/uploads`), and **Add payment method** (`Cash`, `Bank Transfer`, `USSD`, or mock card label `Mock Visa •••• 4242` — no real card numbers/CVVs accepted), ending with `"Account Created Successfully."`.
+   - **New Account Setup:** First-time OTP sign-ups walk through **Create an Account** (full name, email, password rules: ≥8 chars, uppercase, any standard ASCII special character), **Add a profile picture** (camera/gallery multipart upload persisted to the `gogo_uploads` Docker volume and served at `/uploads/*`; users without a photo show an initials badge), and **Add payment method** (`Cash`, `Bank Transfer`, `USSD`, or mock card label `Mock Visa •••• 4242` — no real card numbers/CVVs accepted), ending with `"Account Created Successfully."`.
 
 2. **Book or Schedule a Ride**
    - Tap **Book a Ride** from the Home Hub (`Send a Package` and `Get a Moving Truck` show a `"Coming soon"` notice).
@@ -191,7 +201,7 @@ curl -X POST http://localhost:5150/api/v1/dev/drivers/reset \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-###Endpoints Summary
+### Endpoints Summary
 - **Auth & Profile:** `POST /api/v1/auth/login/email`, `POST /api/v1/auth/complete-profile`, `PATCH /api/v1/me`, `POST /api/v1/me/avatar` (JPEG/PNG/WebP ≤5 MB, magic-byte checked, served under `/uploads/*`)
 - **Scheduling & Reports:** `PATCH /api/v1/rides/:id` (scheduled rides only, `409` once promoted), `POST /api/v1/rides/:id/report`
 - **Ride Sharing:** `GET /api/v1/rides/:id/shares`, `POST /api/v1/rides/:id/shares`, `GET /api/v1/shares/incoming`, `POST /api/v1/shares/:share_id/{accept,decline,cancel}`
@@ -243,4 +253,4 @@ source ~/.nvm/nvm.sh && cd frontend && npx tsc --noEmit && npx jest
 
 - **Drivers, OTPs, and payments are simulated** — no real SMS or payment charges occur.
 - **Never enter real card numbers, CVVs, bank account details, BVNs, or ID documents.** Only safe mock labels (e.g., `Cash`, `Bank Transfer`, `USSD`, `Credit/Debit Card`) are used.
-- **Map fallback:** `RideMap` renders OpenStreetMap/Leaflet tiles inside a WebView and automatically falls back to a local SVG route preview if tiles are offline or unreachable.
+- **Map & routing:** `RideMap` renders monochrome OpenStreetMap/Leaflet tiles inside a WebView with road-following driving polylines from **OSRM** (`router.project-osrm.org`, cached in memory with `4.5s` timeout and straight-line fallback). If tiles are offline or unreachable, it falls back automatically to a local SVG route preview.
