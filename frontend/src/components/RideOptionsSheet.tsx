@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Image,
+  Platform,
   Pressable,
   Share,
   StyleSheet,
@@ -55,36 +56,63 @@ export function RideOptionsSheet({
   onReportPress,
 }: RideOptionsSheetProps) {
   const toast = useToast();
-  const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingActionRef = useRef<(() => void) | null>(null);
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
-      if (shareTimerRef.current) {
-        clearTimeout(shareTimerRef.current);
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
       }
+      pendingActionRef.current = null;
     };
   }, []);
 
+  const flushPendingAction = () => {
+    if (fallbackTimerRef.current) {
+      clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+    const action = pendingActionRef.current;
+    pendingActionRef.current = null;
+    action?.();
+  };
+
+  const runAfterClose = (action: () => void) => {
+    if (fallbackTimerRef.current) {
+      clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+    pendingActionRef.current = action;
+    onClose();
+
+    // iOS fires Modal `onDismiss` once UIKit finishes dismissing; keep a 550ms
+    // fallback in case Fabric omits it. Android Modal does not fire `onDismiss`.
+    const delayMs = Platform.OS === 'ios' ? 550 : 180;
+    fallbackTimerRef.current = setTimeout(() => {
+      flushPendingAction();
+    }, delayMs);
+  };
+
   const handleShare = () => {
     const message = buildShareMessage(ride);
-    onClose();
-    if (shareTimerRef.current) {
-      clearTimeout(shareTimerRef.current);
-    }
-    shareTimerRef.current = setTimeout(() => {
-      shareTimerRef.current = null;
-      void Share.share({
-        title: 'GoGo Ride Info',
-        message,
-      }).catch(() => {
+    runAfterClose(() => {
+      void Share.share(
+        {
+          title: 'GoGo Ride Info',
+          message,
+        },
+        {
+          subject: 'GoGo Ride Info',
+        },
+      ).catch(() => {
         toast.show('Could not share ride details right now.', 'error');
       });
-    }, 220);
+    });
   };
 
   const handleCancel = () => {
-    onClose();
-    onCancelPress();
+    runAfterClose(onCancelPress);
   };
 
   const handleReport = () => {
@@ -96,6 +124,7 @@ export function RideOptionsSheet({
     <BottomSheet
       visible={visible}
       onClose={onClose}
+      onDismiss={flushPendingAction}
       testID="ride-options-sheet"
     >
       <View style={styles.list}>

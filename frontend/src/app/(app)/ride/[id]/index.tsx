@@ -218,7 +218,6 @@ export default function ActiveRideScreen() {
     null,
   );
   const ratingInFlightRef = useRef(false);
-  const cancelOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appStateRef = useRef(AppState.currentState);
   const rideStatusRef = useRef<RideStatus | undefined>(undefined);
   const refetchRef = useRef<() => Promise<unknown>>(() => Promise.resolve());
@@ -249,9 +248,6 @@ export default function ActiveRideScreen() {
     });
     return () => {
       subscription.remove();
-      if (cancelOpenTimerRef.current) {
-        clearTimeout(cancelOpenTimerRef.current);
-      }
     };
   }, []);
 
@@ -368,13 +364,7 @@ export default function ActiveRideScreen() {
 
   const handleOpenCancelModal = () => {
     setCancelError(null);
-    if (cancelOpenTimerRef.current) {
-      clearTimeout(cancelOpenTimerRef.current);
-    }
-    cancelOpenTimerRef.current = setTimeout(() => {
-      cancelOpenTimerRef.current = null;
-      setCancelModalVisible(true);
-    }, 220);
+    setCancelModalVisible(true);
   };
 
   const handleCloseCancelModal = () => {

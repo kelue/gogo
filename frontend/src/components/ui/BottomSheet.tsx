@@ -16,6 +16,7 @@ import { tokens } from '../../theme/tokens';
 export interface BottomSheetProps {
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   title?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -27,6 +28,7 @@ export interface BottomSheetProps {
 export function BottomSheet({
   visible,
   onClose,
+  onDismiss,
   title,
   children,
   footer,
@@ -42,6 +44,7 @@ export function BottomSheet({
       transparent
       animationType="slide"
       onRequestClose={dismissible ? onClose : undefined}
+      onDismiss={onDismiss}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
